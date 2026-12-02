@@ -228,4 +228,24 @@ func TestAskAnswersUpgradeGate(t *testing.T) {
 	if a, out, err := only("y\n\n\n\n\n\n"); err != nil || !strings.Contains(out, full) || !a.Enabled["init"] {
 		t.Errorf("apps entry only, downgrade accepted: %+v, %v\n%s", a, err, out)
 	}
+
+	// Only the installed exe is left (no registry entries at all): its own
+	// version still catches a downgrade.
+	exeOnly := filepath.Join(t.TempDir(), "claude-here.exe")
+	if err := os.WriteFile(exeOnly, []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPV := productVersion
+	t.Cleanup(func() { productVersion = oldPV })
+	productVersion = func(p string) (string, error) {
+		if p != exeOnly {
+			t.Errorf("read the version of %s, want %s", p, exeOnly)
+		}
+		return "0.3.0", nil
+	}
+	var eo strings.Builder
+	_, err = askAnswers(bufio.NewReader(strings.NewReader("\n")), &eo, scratchStore(t), setup.Options{}, download, exeOnly, nil, false, "")
+	if !errors.Is(err, setup.ErrAborted) || !strings.Contains(eo.String(), "v0.3.0 is installed") || strings.Contains(eo.String(), full) {
+		t.Errorf("exe only, downgrade: %v\n%s", err, eo.String())
+	}
 }
