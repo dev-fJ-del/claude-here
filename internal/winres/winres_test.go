@@ -164,6 +164,10 @@ func TestEmbeddedInExe(t *testing.T) {
 		t.Errorf("translation %04x/%04x", tr[0], tr[1])
 	}
 
+	if v, err := ProductVersion(exe); err != nil || v != "1.2.3-rc.1" {
+		t.Errorf("ProductVersion = %q, %v; want %q", v, err, "1.2.3-rc.1")
+	}
+
 	for key, want := range map[string]string{
 		"ProductName":      "claude-here",
 		"ProductVersion":   "1.2.3-rc.1",
@@ -182,6 +186,20 @@ func TestEmbeddedInExe(t *testing.T) {
 		if got := windows.UTF16PtrToString(p); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+func TestProductVersion(t *testing.T) {
+	// The test binary has no version information.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := ProductVersion(self); err == nil {
+		t.Errorf("exe without version info: got %q, want an error", v)
+	}
+	if _, err := ProductVersion(filepath.Join(t.TempDir(), "missing.exe")); err == nil {
+		t.Error("missing file: want an error")
 	}
 }
 

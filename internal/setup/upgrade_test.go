@@ -26,6 +26,10 @@ func TestCompareVersions(t *testing.T) {
 		{"v0.2.0-rc.1", "v0.2.0-rc.1", 0, true},
 		{"v0.2.0-rc.2", "v0.2.0-rc.1", 0, false}, // pre-release order isn't worked out
 		{"v0.2.0+b", "v0.2.0", 0, false},
+		{"v0.2.0-rc.1", "v0.2.0+b", -1, true}, // build metadata on a release is still the release
+		{"v1.2.3.4", "v1.2.3", 1, true},
+		{"v1.2.3", "v1.2.3.4", -1, true},
+		{"v0.2.0-beta", "v0.2.0-alpha", 0, false},
 		{"dev", "v0.1.0", 0, false},
 		{"v0.2.0", "", 0, false},
 		{"v0.2.0", "garbage", 0, false},

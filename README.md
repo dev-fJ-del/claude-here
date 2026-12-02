@@ -59,9 +59,10 @@ Your menu items: Open, Resume, Continue, Init (Claude icon)
 Upgrade to v0.2.0 and keep these menu items (n to choose again)? [Y/n]:
 ```
 
-Press Enter to upgrade and keep your menu items and icon, or answer `n` to choose them again. Running a
-version older than the installed one asks first and defaults to No. claude-here doesn't check for updates
-itself. To hear about new releases, watch the repository: **Watch → Custom → Releases**.
+Press Enter to upgrade and keep your menu items and icon, or answer `n` to choose them again. From v0.2.0
+on, running an older version than the installed one warns you and defaults to No (v0.1.0 doesn't check).
+claude-here doesn't check for updates itself. To hear about new releases, watch the repository:
+**Watch → Custom → Releases**.
 
 ## Change or remove
 

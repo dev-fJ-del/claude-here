@@ -18,6 +18,7 @@ import (
 	"github.com/dev-fJ-del/claude-here/internal/menu"
 	"github.com/dev-fJ-del/claude-here/internal/setup"
 	"github.com/dev-fJ-del/claude-here/internal/winapi"
+	"github.com/dev-fJ-del/claude-here/internal/winres"
 )
 
 // version is set at release build time with -ldflags "-X main.version=...".
@@ -184,15 +185,29 @@ func cmdSetup(args []string) int {
 // askAnswers asks the setup questions, or none in scripted mode. A different
 // copy run over an existing install (usually a newly downloaded release)
 // first asks one question that keeps the current choices. Running the
-// installed copy, as Settings > Apps > Modify does, always asks everything.
+// installed copy, as Settings > Apps > Modify does, always asks everything,
+// and so does an install whose saved icon is unknown (settings removed by
+// hand), because "keep" could not keep it.
 func askAnswers(in *bufio.Reader, out io.Writer, store menu.Store, opts setup.Options, src, installedExe string, current map[string]bool, installed bool, currentIcon string) (setup.Answers, error) {
-	if !opts.Scripted() && installed && !install.SamePath(src, installedExe) {
-		a, keep, err := setup.AskUpgrade(in, out, store.InstalledVersion(), version, current, currentIcon)
+	knownIcon := currentIcon == setup.IconClaude || currentIcon == setup.IconNeutral
+	if !opts.Scripted() && installed && knownIcon && !install.SamePath(src, installedExe) {
+		a, keep, err := setup.AskUpgrade(in, out, installedVersion(store, installedExe), version, current, currentIcon)
 		if err != nil || keep {
 			return a, err
 		}
 	}
 	return setup.Ask(in, out, opts, current, installed, currentIcon)
+}
+
+// installedVersion is the installed exe's own version, or failing that (it
+// is missing, or older than v0.2.0 and has no version information) the one
+// the last setup recorded in Settings > Apps. The exe comes first because a
+// setup that failed after replacing it leaves the recorded version behind.
+func installedVersion(store menu.Store, installedExe string) string {
+	if v, err := winres.ProductVersion(installedExe); err == nil && v != "" {
+		return v
+	}
+	return store.InstalledVersion()
 }
 
 func iconValue(choice, claude string) (string, error) {

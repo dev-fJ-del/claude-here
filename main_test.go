@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -159,5 +160,34 @@ func TestAskAnswersUpgradeGate(t *testing.T) {
 	a, out, err = run(opts, download, true, "")
 	if err != nil || out != "" || !a.Enabled["open"] || !a.Enabled["init"] {
 		t.Errorf("scripted: %+v, %v\n%q", a, err, out)
+	}
+	// "n", then input ends during the full questions: cancelled.
+	if _, out, err = run(setup.Options{}, download, true, "n\n"); !errors.Is(err, setup.ErrAborted) || !strings.Contains(out, full) {
+		t.Errorf("n then end of input: %v\n%s", err, out)
+	}
+	// No saved icon (settings removed by hand): full questions, since "keep" can't keep it.
+	var b strings.Builder
+	if _, err := askAnswers(bufio.NewReader(strings.NewReader("\n\n\n\n\n")), &b, s, setup.Options{}, download, installedExe, cur, true, ""); err != nil ||
+		strings.Contains(b.String(), "Upgrade") || !strings.Contains(b.String(), full) {
+		t.Errorf("unknown icon: %v\n%s", err, b.String())
+	}
+
+	// Installed copy deleted by hand: still an install, so still one question.
+	if err := os.Remove(installedExe); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, err = run(setup.Options{}, download, true, "\n"); err != nil || !strings.Contains(out, "Upgrade to v0.2.0") {
+		t.Errorf("installed exe missing: %v\n%s", err, out)
+	}
+
+	// Downgrade: Enter and "n" both cancel, without the full questions.
+	if err := s.WriteAppsEntry(menu.AppsEntry{Exe: installedExe, InstallDir: dir, Version: "v0.3.0"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"\n", "n\n"} {
+		_, out, err = run(setup.Options{}, download, true, input)
+		if !errors.Is(err, setup.ErrAborted) || !strings.Contains(out, "older version") || strings.Contains(out, full) {
+			t.Errorf("downgrade, %q: %v\n%s", input, err, out)
+		}
 	}
 }

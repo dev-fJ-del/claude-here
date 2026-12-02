@@ -108,8 +108,10 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
   removed on later runs.
 - Upgrade question: when setup runs without flags, claude-here is already installed and the running exe
   is not the installed copy (usually a new download), it asks one question instead of all of them.
-  The installed version comes from the Settings → Apps entry (`DisplayVersion`). It is compared with
-  the running one by number, and a release counts as newer than its own pre-releases:
+  The installed version is read from the installed exe's version information, or, for an exe without
+  it (v0.1.0) or a missing one, from the Settings → Apps entry (`DisplayVersion`). The exe comes first
+  because a setup that fails after replacing it leaves `DisplayVersion` stale (review). The versions
+  are compared by number, and a release counts as newer than its own pre-releases:
   - newer: "Upgrade to vY and keep these menu items?" [Y/n]
   - same: "Repair it and keep these menu items?" [Y/n]
   - order unknown (a `dev` build, no recorded version, two different pre-releases): "Replace it with
@@ -117,8 +119,9 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
   - older: "Install vY anyway?" [y/N]
   Yes keeps the current items and icon. No goes on to the full questions, except for a downgrade,
   where No cancels with nothing changed (otherwise its default would not protect anything).
-  Settings → Apps → Modify runs the installed copy, so it always asks everything. Scripted setup never
-  asks.
+  Settings → Apps → Modify runs the installed copy, so it always asks everything, and so does an
+  install with no saved icon, which "keep" could not keep (review). Scripted setup never asks. Only
+  copies from v0.2.0 on ask this; v0.1.0 run over a newer install asks every question.
 - Uninstall removes the registry keys, then **only the files claude-here created** (`claude-here.exe*`).
   Anything else is left, and so is the folder. A folder that is a junction or link is refused outright
   (review: a link to someone's data must never be emptied). Files still running are moved into a
