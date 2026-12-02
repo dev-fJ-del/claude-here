@@ -125,6 +125,9 @@ func TestApplyReadRemove(t *testing.T) {
 	if !s.HasAppsEntry() {
 		t.Fatal("apps entry missing")
 	}
+	if v := s.InstalledVersion(); v != "test" {
+		t.Errorf("InstalledVersion = %q, want %q", v, "test")
+	}
 
 	if err := s.RemoveAll(); err != nil {
 		t.Fatal(err)
@@ -137,6 +140,9 @@ func TestApplyReadRemove(t *testing.T) {
 	}
 	if _, ok, _ := s.LoadConfig(); ok {
 		t.Error("config still present after RemoveAll")
+	}
+	if v := s.InstalledVersion(); v != "" {
+		t.Errorf("InstalledVersion after RemoveAll = %q, want empty", v)
 	}
 }
 

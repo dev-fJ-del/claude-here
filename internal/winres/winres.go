@@ -1,7 +1,8 @@
 // Package winres writes a Windows resource object (.syso) that holds version
 // information. The Go linker embeds any .syso file in the main package into
 // the exe, where Windows shows it under Properties > Details and code-signing
-// services read the product name and version.
+// services read the product name and version. ProductVersion (Windows only)
+// reads the version back from an installed exe.
 //
 // Only what claude-here needs is supported: one VERSIONINFO resource, US
 // English, Unicode strings, amd64. The format is documented by Microsoft

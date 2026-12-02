@@ -18,6 +18,7 @@ import (
 	"github.com/dev-fJ-del/claude-here/internal/menu"
 	"github.com/dev-fJ-del/claude-here/internal/setup"
 	"github.com/dev-fJ-del/claude-here/internal/winapi"
+	"github.com/dev-fJ-del/claude-here/internal/winres"
 )
 
 // version is set at release build time with -ldflags "-X main.version=...".
@@ -109,18 +110,6 @@ func cmdSetup(args []string) int {
 	fmt.Printf("claude-here %s (unofficial; not affiliated with Anthropic)\n", version)
 	fmt.Printf("Claude Code: %s\n", claude)
 
-	if !opts.Scripted() {
-		fmt.Println()
-	}
-	answers, err := setup.Ask(bufio.NewReader(os.Stdin), os.Stdout, opts, current, installed, cfg.Icon)
-	if err != nil {
-		if errors.Is(err, setup.ErrAborted) {
-			fmt.Fprintln(os.Stderr, "\n"+err.Error())
-			return 1
-		}
-		return fail("%v", err)
-	}
-
 	src, err := os.Executable()
 	if err != nil {
 		return fail("finding this program: %v", err)
@@ -129,6 +118,20 @@ func cmdSetup(args []string) int {
 	if err != nil {
 		return fail("finding install folder: %v", err)
 	}
+
+	if !opts.Scripted() {
+		fmt.Println()
+	}
+	in := bufio.NewReader(os.Stdin)
+	answers, err := askAnswers(in, os.Stdout, store, opts, src, filepath.Join(dir, install.ExeName), current, installed, cfg.Icon)
+	if err != nil {
+		if errors.Is(err, setup.ErrAborted) {
+			fmt.Fprintln(os.Stderr, "\n"+err.Error())
+			return 1
+		}
+		return fail("%v", err)
+	}
+
 	exe, err := install.Install(src, dir)
 	if err != nil {
 		return fail("installing to %s: %v", dir, err)
@@ -177,6 +180,37 @@ func cmdSetup(args []string) int {
 	fmt.Println("To change this later: Settings > Apps > Installed apps > claude-here > Modify,")
 	fmt.Printf("or run: \"%s\" setup\n", exe)
 	return 0
+}
+
+// askAnswers asks the setup questions, or none in scripted mode. A different
+// copy run over an existing install (usually a newly downloaded release)
+// first asks one question that keeps the current choices, and confirms a
+// downgrade. Any trace of an install counts, so a downgrade is caught even
+// when settings are gone. Running the installed copy, as Settings > Apps >
+// Modify does, always asks everything.
+func askAnswers(in *bufio.Reader, out io.Writer, store menu.Store, opts setup.Options, src, installedExe string, current map[string]bool, installed bool, currentIcon string) (setup.Answers, error) {
+	existing := installed || store.HasAppsEntry() || fileExists(installedExe)
+	if !opts.Scripted() && existing && !install.SamePath(src, installedExe) {
+		a, keep, err := setup.AskUpgrade(in, out, installedVersion(store, installedExe), version, current, currentIcon)
+		if err != nil || keep {
+			return a, err
+		}
+	}
+	return setup.Ask(in, out, opts, current, installed, currentIcon)
+}
+
+// productVersion reads an exe's version; tests replace it.
+var productVersion = winres.ProductVersion
+
+// installedVersion is the installed exe's own version, or failing that (it
+// is missing, or older than v0.2.0 and has no version information) the one
+// the last setup recorded in Settings > Apps. The exe comes first because a
+// setup that failed after replacing it leaves the recorded version behind.
+func installedVersion(store menu.Store, installedExe string) string {
+	if v, err := productVersion(installedExe); err == nil && v != "" {
+		return v
+	}
+	return store.InstalledVersion()
 }
 
 func iconValue(choice, claude string) (string, error) {
