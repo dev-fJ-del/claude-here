@@ -17,7 +17,8 @@ reviewed by both, fixed, and re-reviewed by both. Decisions below note where a r
 
 - Init is never registered on drives, and the launcher refuses to run it on a drive, mounted-volume or
   share root, also when reached through a folder that is a junction/symlink to one (a misclick would run
-  an agentic `/init` over a whole drive).
+  an agentic `/init` over a whole drive). This guards against misclicks, not attackers: if Windows
+  can't tell where a link leads, Init is not blocked.
 - Icon, chosen at setup: the Claude icon read at runtime from the user's own installed, Anthropic-signed
   `claude.exe` (default), or Windows' own `cmd.exe` icon. The icon is never bundled in the program.
   The README screenshot shows the Claude icon (owner decision); if Anthropic objects, it is swapped for
@@ -74,8 +75,8 @@ An exact list of 11 verb keys, nothing matched by prefix:
 ## 4. Behaviour
 
 ### Launch (security-critical)
-1. Resolve `claude.exe` to an absolute path before touching the clicked folder (§2).
-2. Clean and validate the folder argument (absolute, exists, is a folder).
+1. Clean and validate the folder argument (absolute, exists, is a folder; Init: not a root).
+2. Resolve `claude.exe` to an absolute path (§2). This never looks inside the clicked folder.
 3. Start Claude with the folder as the working directory, set as a process attribute: it never appears
    in a command line or shell string. Stdin/stdout/stderr go to the same console, so the window that
    opens *is* Claude. Child environment gets `NoDefaultCurrentDirectoryInExePath=1`.
@@ -102,7 +103,9 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
 - Upgrade: copy to `claude-here.exe.new` by bytes (the Mark-of-the-Web stream does not follow, so there
   is no security prompt on every click), verify the SHA-256, rename the old exe to `.old` (Windows allows
   renaming a running exe, so an open Claude window doesn't block it), move the new one in, then update
-  the registry. On failure the old install keeps working. `.old` copies are removed on later runs.
+  the registry. If replacing the exe fails, the old one is put back and keeps working. If a registry
+  step fails afterwards, setup reports it and running setup again repairs it. `.old` copies are
+  removed on later runs.
 - Uninstall removes the registry keys, then **only the files claude-here created** (`claude-here.exe*`).
   Anything else is left, and so is the folder. A folder that is a junction or link is refused outright
   (review: a link to someone's data must never be emptied). Files still running are moved into a
@@ -113,11 +116,14 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
 
 ## 5. Distribution and trust
 
-- Releases are built by `.github/workflows/release.yml` on a `v*` tag. It refuses tags whose commit is not
-  on `main`, runs the tests, builds with the tag as version, and publishes
-  `claude-here-<tag>-windows-amd64.exe`, a `.zip`, `SHA256SUMS.txt` and a GitHub build-provenance
-  attestation. The release is created as a draft with all files attached, then published (releases
-  are immutable once published).
+- Releases are built by `.github/workflows/release.yml` on a `v*` tag, in two jobs:
+  - `build` (read-only token): refuses a tag whose commit is not on `main` (only the owner can create
+    tags, so this catches owner mistakes, not attackers), runs vet and the tests, and builds
+    `claude-here-<tag>-windows-amd64.exe`, a `.zip` and `SHA256SUMS.txt`.
+  - `publish` (the only job with write, OIDC and attestation rights; runs no project code): signs a
+    GitHub build-provenance attestation and creates the release as a draft with all files attached,
+    then publishes it. Releases are immutable once published. A draft left by an earlier failed run
+    is deleted first, so a re-run works.
 - The exe is unsigned: SmartScreen may warn; Smart App Control blocks unsigned apps outright. Plan:
   apply to the SignPath Foundation (free code signing for open source) after v0.1.0.
 - v2: a Microsoft Store MSIX build. The Store signs packages for free, and a packaged

@@ -12,8 +12,9 @@ Right-click any folder in Windows Explorer and jump straight into [Claude Code](
 | Init with Claude Code     | `claude "/init"`    | Claude writing a `CLAUDE.md` for the project |
 
 The items appear when you right-click a folder, the empty space inside a folder, or a drive.
-Init is never run on a whole drive or network share, even through a folder that links to one.
-Choose which items you want during setup, and change them any time.
+Init is not offered on drives, and refuses to start on a drive or network-share root (also through a
+folder that links to one) as a guard against misclicks. Choose which items you want during setup, and
+change them any time.
 
 ## Requirements
 
@@ -44,26 +45,33 @@ so it never needs admin rights. You can delete the downloaded file afterwards.
 
 > **"Windows protected your PC"?** The exe is not code-signed yet, so SmartScreen may warn on first run:
 > click **More info → Run anyway**. If **Smart App Control** is on, Windows blocks unsigned apps with no way
-> to continue; [verify the download](#verify-the-download) and build from source instead, or wait for signed releases.
+> to continue, and that includes a copy you build yourself. Signed releases are planned.
 
 ## Change or remove
 
 - **Settings → Apps → Installed apps → claude-here → ⋯ → Modify** re-runs setup with your current choices as defaults.
 - **⋯ → Uninstall** removes every menu item, the settings and the installed copy.
-- Or from a terminal: `claude-here setup`, `claude-here status`, `claude-here uninstall`
-  (the exe lives in `%LOCALAPPDATA%\Programs\claude-here`).
+- Or from PowerShell (setup does not add claude-here to `PATH`, so use the full path):
 
-Scripting: `claude-here setup -open=on -resume=on -continue=off -init=on -icon=claude`.
+  ```powershell
+  $ch = "$env:LOCALAPPDATA\Programs\claude-here\claude-here.exe"
+  & $ch status      # show what is installed and report problems
+  & $ch setup       # change your choices, or repair
+  & $ch uninstall
+  ```
+
+Scripting: `& $ch setup -open=on -resume=on -continue=off -init=on -icon=claude`.
 Any flag makes setup non-interactive; choices you leave out keep their current value.
 
 ## Verify the download
 
 Each release lists SHA-256 checksums and has a build-provenance attestation proving it was built by this
-repository's GitHub Actions workflow from the tagged commit:
+repository's release workflow from the tagged commit:
 
 ```powershell
 Get-FileHash .\claude-here-v0.1.0-windows-amd64.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
-gh attestation verify .\claude-here-v0.1.0-windows-amd64.exe --repo dev-fJ-del/claude-here
+gh attestation verify .\claude-here-v0.1.0-windows-amd64.exe --repo dev-fJ-del/claude-here `
+  --signer-workflow dev-fJ-del/claude-here/.github/workflows/release.yml --source-ref refs/tags/v0.1.0
 ```
 
 ## Build from source
@@ -85,7 +93,8 @@ Security, briefly:
 
 - `claude.exe` is always run by its absolute path: the one recorded at setup, or the standard install
   location. Nothing is ever looked up in the folder you clicked, so a cloned repo can't plant a program.
-- The folder is passed only as the working directory, never as part of a command line.
+- The folder is given to Claude only as its working directory, never as part of Claude's command line
+  or a shell string.
 - Per-user registry entries only; `claude-here status` checks them and `setup` repairs them.
 
 The full design, including what was changed after review, is in [docs/DESIGN.md](docs/DESIGN.md).
