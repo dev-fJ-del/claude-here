@@ -45,7 +45,8 @@ so it never needs admin rights. You can delete the downloaded file afterwards.
 
 > **"Windows protected your PC"?** The exe is not code-signed yet, so SmartScreen may warn on first run:
 > click **More info → Run anyway**. If **Smart App Control** is on, Windows blocks unsigned apps with no way
-> to continue, and that includes a copy you build yourself. Signed releases are planned.
+> to continue, and that includes a copy you build yourself. Signed releases are planned; see the
+> [code signing policy](#code-signing-policy).
 
 ## Change or remove
 
@@ -102,6 +103,27 @@ The full design, including what was changed after review, is in [docs/DESIGN.md]
 ## Security
 
 Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
+
+## Code signing policy
+
+Windows releases are being set up for free code signing through the
+[SignPath Foundation](https://signpath.org) program for open-source projects, with signing by
+[SignPath.io](https://about.signpath.io). Until that is in place, releases are unsigned; use
+[Verify the download](#verify-the-download) to check them.
+
+- Committers and reviewers: [dev-fJ-del](https://github.com/dev-fJ-del)
+- Approvers: [dev-fJ-del](https://github.com/dev-fJ-del)
+
+Only release builds produced by this repository's release workflow from a tag on `main` will be signed,
+and each signing request is approved manually by an approver. Contributions from anyone else arrive as
+pull requests and are reviewed before merging.
+
+### Privacy policy
+
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. claude-here itself makes no network
+connections; it starts Claude Code, which is separate software by Anthropic and communicates under
+Anthropic's own terms and privacy policy.
 
 ## Disclaimer
 
