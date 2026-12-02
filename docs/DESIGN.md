@@ -1,139 +1,142 @@
-# claude-here — Plan v3 (after Codex + Fable review; owner decisions applied)
+# claude-here: design (as built, v0.1)
 
 Unofficial Windows Explorer integration for Claude Code. Right-click a folder, the empty space in a
 folder, or a drive → pick a Claude Code action → a terminal opens directly into Claude.
 
-## 1. Outcome
+The plan was reviewed independently by Codex and Fable before any code was written; the code was then
+reviewed by both, fixed, and re-reviewed by both. Decisions below note where a review changed the design.
 
-| # | Menu item                 | Runs              | Folder | Background | Drive | Default on first install |
-|---|---------------------------|-------------------|:------:|:----------:|:-----:|:------------------------:|
-| 1 | Open with Claude Code     | `claude`            |   ✓    |     ✓      |   ✓   | Y                        |
-| 2 | Resume with Claude Code   | `claude --resume`   |   ✓    |     ✓      |   ✓   | Y                        |
-| 3 | Continue with Claude Code | `claude --continue` |   ✓    |     ✓      |   ✓   | Y                        |
-| 4 | Init with Claude Code     | `claude "/init"`    |   ✓    |     ✓      |   ✗   | Y (owner decision)       |
+## 1. Menu items
 
-- Init is never registered on drives (a misclick would run an agentic /init across a whole drive).
-- Icon: setup asks: (a) Claude icon read from the user's installed, Anthropic-signed `claude.exe`
-  (default), or (b) neutral icon of our own. The repo never contains Anthropic's logo — not in code,
-  README screenshots, or the GitHub social preview.
+| # | Menu item                 | Runs                | Folder | Background | Drive | Default on first install |
+|---|---------------------------|---------------------|:------:|:----------:|:-----:|:------------------------:|
+| 1 | Open with Claude Code     | `claude`            |   ✓    |     ✓      |   ✓   | on |
+| 2 | Resume with Claude Code   | `claude --resume`   |   ✓    |     ✓      |   ✓   | on |
+| 3 | Continue with Claude Code | `claude --continue` |   ✓    |     ✓      |   ✓   | on |
+| 4 | Init with Claude Code     | `claude "/init"`    |   ✓    |     ✓      |   ✗   | on |
 
-### Unavoidable "steps" (owner sign-off needed)
-- Win11: classic verbs sit under "Show more options" / Shift+right-click. Top-level needs a signed
-  sparse package (v2, needs a code-signing cert).
-- Claude itself shows a workspace-trust prompt the first time in a folder, and login on first run.
-  Not bypassed — those are security features.
+- Init is never registered on drives, and the launcher refuses to run it on a drive, mounted-volume or
+  share root, also when reached through a folder that is a junction/symlink to one (a misclick would run
+  an agentic `/init` over a whole drive).
+- Icon, chosen at setup: the Claude icon read at runtime from the user's own installed, Anthropic-signed
+  `claude.exe` (default), or Windows' own `cmd.exe` icon. The icon is never bundled in the program.
+  The README screenshot shows the Claude icon (owner decision); if Anthropic objects, it is swapped for
+  the neutral variant.
+- Unavoidable steps, accepted by the owner: on Windows 11 the items are under "Show more options" /
+  Shift+right-click (the top-level menu needs a signed package, see §5); Claude's own workspace-trust
+  prompt and first-run login are security features and are not bypassed.
 
-## 2. Architecture
+## 2. Program
 
-Single Go binary `claude-here.exe` (console subsystem, amd64). Deps: Go stdlib + `golang.org/x/sys/windows` only.
-Go version pinned. Built with `-trimpath`.
+Single Go binary `claude-here.exe` (console subsystem, amd64). Dependencies: the Go standard library and
+`golang.org/x/sys` only. Built with `-trimpath`.
 
-Commands:
-- no args (double-click) → `setup`; pauses before exit when it owns its console (else the window vanishes).
-- `setup` — asks per item `[Y/n]` / `[y/N]`; prompt default = current state if installed, else the
-  first-install default above. Icon choice. Collect all answers first, then apply, then verify.
-  Flags for scripting: `--open=on|off --resume=on|off --continue=on|off --init=on|off --icon=claude|neutral`;
-  unspecified flags preserve current state; EOF on stdin aborts with no changes.
-- `launch <open|resume|init> <dir>` — what Explorer invokes.
-- `status` — shows every owned key, flags partial/malformed state, claude path, icon source.
-- `uninstall` — removes every owned key + the Apps & features entry; install dir is deleted by a
-  detached cleanup step after the process exits.
+| Command | Purpose |
+|---|---|
+| *(no args)* | Same as `setup`; what double-clicking does. |
+| `setup [flags]` | Asks Y/n per item and the icon; defaults are the current state if installed, else all on + Claude icon. Then installs, writes the registry, reads it back to verify. |
+| `launch <item> <folder>` | What Explorer runs. |
+| `status` | Shows every owned entry and reports problems (missing exe, missing Apps entry, outdated or partly installed items, missing `claude.exe`). |
+| `uninstall` | Removes every owned registry key and the installed files. |
 
-### Install / upgrade lifecycle
-- Install dir: `%LOCALAPPDATA%\Programs\claude-here\claude-here.exe`.
-- If running from the install path → skip copy. Otherwise stage `claude-here.exe.new`, verify, rename
-  the old exe to `.old` (works even while running), move new into place, then update the registry; on
-  failure the old install keeps working. `.old` cleaned on next run.
-- Copy by bytes, so the Mark-of-the-Web stream does not follow into the installed copy.
-- Apps & features entry (`HKCU\...\Uninstall\claude-here`) with **Modify** → `setup` and **Uninstall** →
-  `uninstall`, so "change which menus I have" is discoverable without hunting in AppData.
+Setup flags: `-open/-resume/-continue/-init=on|off`, `-icon=claude|neutral`, `-claude-path=…`. **Any flag
+makes setup non-interactive**: omitted choices keep their current value, it never prompts or pauses, and
+empty values are rejected (review: automation must not hang). With no flags, EOF on stdin aborts with
+nothing changed. When the process owns its console (double-click, Settings → Apps), it pauses before exit.
 
-### Registry (HKCU only — no HKLM, ever)
-Exact owned key list (11 verbs), nothing matched by prefix:
+### Finding claude.exe
+
+- At setup: `-claude-path` if given (only that); else the path recorded by an earlier setup (review: a
+  re-run must not forget a custom path); else `claude.exe` in an **absolute** PATH folder (relative
+  entries such as `.` are skipped; PATH is enumerated directly rather than via `exec.LookPath`); else
+  `%USERPROFILE%\.local\bin\claude.exe`.
+- At click time: the recorded path, else the standard location. Never PATH, never the current folder.
+- Only a native `.exe` is accepted. npm `claude.cmd` shims are rejected: they run through `cmd.exe`,
+  which searches the current folder, so a cloned repo could plant `node.exe` or `claude.cmd` (review).
+
+## 3. Registry (HKEY_CURRENT_USER only, never HKLM)
+
+An exact list of 11 verb keys, nothing matched by prefix:
 `HKCU\Software\Classes\{Directory, Directory\Background, Drive}\shell\ClaudeHere.{1Open,2Resume,3Continue,4Init}`
-(minus Drive\…4Init). The numeric prefix sets the order, if Explorer sorts verbs by key name (to verify).
-- `MUIVerb` (REG_SZ) = label. `Icon` (REG_SZ) = `C:\Users\<u>\.local\bin\claude.exe,0` (unquoted), or
-  the path to our own exe for the neutral icon.
-- `MultiSelectModel` = `Single` on Folder/Drive verbs, so a multi-select can't spawn N windows.
-- `command` (REG_SZ):
-  - Folder / Drive: `"<install>\claude-here.exe" launch open "%1\."`
-  - Background: `"<install>\claude-here.exe" launch open "%V\."`
-  The `\.` suffix stops `"D:\"` from being parsed as `D:"` (escaped quote). The launcher cleans the path
-  and checks that it exists and is a directory.
+(minus `Drive\…\4Init`), plus `HKCU\Software\claude-here` (settings) and
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\claude-here` (Settings → Apps entry with
+**Modify** → `setup` and **Uninstall** → `uninstall`, same icon as the menu).
 
-### Launch flow (security-critical)
-1. **Resolve claude to an absolute path BEFORE touching the clicked folder.** Order: the path recorded
-   at setup → `%USERPROFILE%\.local\bin\claude.exe`. The clicked folder is never searched; relative
-   PATH entries are rejected; Go's `exec.ErrDot` protection is never suppressed. **Native `claude.exe`
-   only — no `.cmd`/npm/`cmd /c` path** (that route searches the current directory and would let a
-   planted `node.exe`/`claude.cmd` in a cloned repo run on right-click).
-2. Child env: inherited env + `NoDefaultCurrentDirectoryInExePath=1`.
-3. Start claude with `Cmd.Dir = <folder>` (set as a process attribute; the folder never appears in any
-   command line or shell string). Stdin/Stdout/Stderr wired explicitly to the console (Go defaults them
-   to NUL otherwise). Same console, so the window that opens IS Claude.
-4. Ctrl+C / Ctrl+Break: the parent swallows them with `signal.Notify` + drain (per-process). NOT
-   `SetConsoleCtrlHandler(NULL,TRUE)` / `signal.Ignore`, whose ignore flag is inherited by the child and
-   would make Claude uninterruptible.
-5. Exit: the launcher **always exits 0** (Windows Terminal's default `closeOnExit` otherwise leaves
-   dead "[process exited with code N]" tabs).
-   - Launcher-level failures (folder missing, claude not found, start failure) → always shown with
-     `Press any key to close`.
-   - Child non-zero exit → pause with message, unless the console is closing. Exact codes for
-     "user cancelled the picker" vs real errors are measured in milestone 0 and excluded.
-   - No wrapper-side "no sessions — start new chat?" logic. Empty-history behaviour of `--resume` is
-     Claude's (known upstream bugs: it can print "No conversations found" and exit, or hang).
-6. No console-title setting, no PATH refresh (claude sets its own title; stale env is standard for
-   anything launched from Explorer — documented).
+- Explorer orders static verbs by **key name**, not label (verified), hence the numeric prefixes.
+- `MUIVerb` = label; `Icon` = `C:\…\claude.exe,0` (unquoted); `MultiSelectModel=Single` on folder and
+  drive verbs so a multi-select can't open N windows.
+- `command`: `"<install>\claude-here.exe" launch <item> "%1\."` (folder, drive) or `"%V\."` (background).
+  The `\.` stops a drive root `"D:\"` from arriving as `D:"` (the backslash would escape the quote).
+  A test substitutes paths into the real command, splits it with Windows' own rules, and normalises it.
+- An earlier review rejected an HKLM fallback: a machine-wide verb pointing into one user's
+  `%LOCALAPPDATA%` would let that user's files run for every user.
 
-## 3. Distribution & trust
-- GitHub Releases: `claude-here-windows-amd64.exe` + `.zip` + `SHA256SUMS` + build-provenance attestation.
-  README shows how to verify (`Get-FileHash`, `gh attestation verify`).
-- README states accurately: unsigned → SmartScreen may warn; **Smart App Control blocks unsigned
-  apps outright** (no click-through); Defender may false-positive (we'll submit to Microsoft if so).
-  Code signing (e.g. Azure Artifact Signing) is a later improvement and the route to the Win11 top-level menu.
-- winget manifest: later.
+## 4. Behaviour
 
-## 4. Repo & GitHub (`dev-fJ-del/claude-here`, public)
-Access model: personal public repo, no collaborators → outsiders can open issues and fork+PR; only the
-owner can merge. (Also confirm: no write deploy keys, no GitHub Apps with write access.)
-- Features: Issues ON; Wiki, Projects, Discussions OFF. Squash-merge only; auto-delete head branches.
-- Ruleset A `main` (no bypass): block force-push, block deletion.
-- Ruleset B `main` (owner bypass): require PR + passing CI, **0 required approvals** (a sole owner can't
-  approve their own PR).
-- Ruleset C tags `v*`: only the owner can create; update/delete blocked.
-- Security: private vulnerability reporting ON (SECURITY.md points to it); secret scanning + push
-  protection ON; immutable releases ON; Dependabot (gomod, github-actions). Owner: ensure 2FA is on.
-- Actions: approval required for all outside contributors; default `GITHUB_TOKEN` read-only; Actions
-  can't create/approve PRs; all actions pinned to commit SHA; **no `pull_request_target` / `workflow_run`**.
-  - `ci.yml` on `pull_request` + `push`: windows-latest, read-only, no secrets: vet, test, build.
-  - `release.yml` on `v*` tag: fails unless the tagged commit is in `main`'s history and tests pass;
-    job-scoped `contents: write`, `id-token: write`, `attestations: write`.
-- Files: README (with disclaimer: "Unofficial; not affiliated with or endorsed by Anthropic. Claude is a
-  trademark of Anthropic, PBC."), LICENSE (MIT — owner to confirm), CODEOWNERS (auto-requests owner
-  review; not an enforcement mechanism), issue templates, SECURITY.md, CONTRIBUTING.md.
+### Launch (security-critical)
+1. Resolve `claude.exe` to an absolute path before touching the clicked folder (§2).
+2. Clean and validate the folder argument (absolute, exists, is a folder).
+3. Start Claude with the folder as the working directory, set as a process attribute: it never appears
+   in a command line or shell string. Stdin/stdout/stderr go to the same console, so the window that
+   opens *is* Claude. Child environment gets `NoDefaultCurrentDirectoryInExePath=1`.
+4. Ctrl+C / Ctrl+Break are swallowed by the launcher with `signal.Notify`, not with
+   `SetConsoleCtrlHandler(NULL, TRUE)` or `signal.Ignore`, whose ignore flag the child would inherit and
+   which would make Claude uninterruptible (review).
+5. Console input/output modes are saved before and restored after Claude exits, with mouse/focus/paste
+   reporting switched off, so a crashed child can't leave the terminal sending stray keystrokes (review).
+6. The launcher **always exits 0**: Windows Terminal keeps a dead tab open after a non-zero exit.
+   It pauses with "Press any key to close" on its own errors and when Claude exits non-zero, except
+   after Ctrl+C (`0xC000013A`) or when the window is closing. The pause waits for a real key-down event
+   (mouse/focus events ignored, earlier input discarded) and treats Ctrl+C as a key.
 
-## 5. Testing
-- Unit: path normalisation (`D:\.`, `\\srv\share\.`, spaces, `& % ; ! ^ ( )`, unicode), claude
-  resolution never touches cwd (planted `claude.exe`/`node.exe` in target dir is ignored), registry
-  apply/verify/remove against a scratch key, setup answer/flag/EOF handling.
-- Manual acceptance on this machine (recorded with Windows / Terminal / Claude versions):
-  each verb × each location; drive root; UNC share root; multi-select; Windows Terminal as default vs
-  conhost; Ctrl+C inside Claude; closing the window mid-session; cancelled resume picker; failure
-  pause; setup re-run while a Claude window is open; upgrade; uninstall leaves zero keys and no files.
+### Verified on the owner's machine
+Windows 11 26H2 (build 26300), Windows Terminal as default terminal, Claude Code 2.1.334:
+per-user verbs appear; a console app started from Explorer opens in Windows Terminal; every item works
+on folders, folder background and drives; Ctrl+C and closing the window behave; `--resume` with no
+history shows Claude's own empty picker; `--continue` with no history exits 1 ("No conversation found to
+continue"), which the launcher explains; `claude "/init"` runs `/init` as the first prompt; menu opening
+with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
 
-## 6. Milestones
-0. **Verify on this machine before coding** (throwaway test key, removed after):
-   a) HKCU verbs show up on build 26300 (if not → stop and redesign; no HKLM fallback);
-   b) a console exe launched from Explorer opens in Windows Terminal ("Let Windows decide" setting);
-   c) `claude --resume` / `claude --continue` in a folder with no sessions; exit codes for normal quit / cancelled picker;
-   d) `claude "/init"` runs /init as the initial prompt;
-   e) verb ordering by key name; icon-load latency from the ~400 MB claude.exe (if slow → extract a
-      local `.ico` into the install dir at setup).
-1. Install Go (`winget install GoLang.Go`); create `D:\repos\claude-here` + GitHub repo + settings (§4).
-2. Implement + tests.
-3. Code review: Codex + Fable, independently.
-4. Tag v0.1.0 → release.
+### Install, upgrade, uninstall
+- Install folder: `%LOCALAPPDATA%\Programs\claude-here`. Running from there skips the copy.
+- Upgrade: copy to `claude-here.exe.new` by bytes (the Mark-of-the-Web stream does not follow, so there
+  is no security prompt on every click), verify the SHA-256, rename the old exe to `.old` (Windows allows
+  renaming a running exe, so an open Claude window doesn't block it), move the new one in, then update
+  the registry. On failure the old install keeps working. `.old` copies are removed on later runs.
+- Uninstall removes the registry keys, then **only the files claude-here created** (`claude-here.exe*`).
+  Anything else is left, and so is the folder. A folder that is a junction or link is refused outright
+  (review: a link to someone's data must never be emptied). Files still running are moved into a
+  `claude-here-removed-*` folder in `%TEMP%`, or next to the install folder if `%TEMP%` is on another
+  drive, and deleted on a later run. Trash folders are matched by literal name, not a wildcard. An
+  earlier design used a delayed `cmd.exe /c rd /s /q`; review showed it could fail behind the pause
+  prompt or delete a quick reinstall, so it was removed.
 
-## Cut from v1 (by review)
-HKLM fallback · npm/`.cmd` support · PATH refresh · console title · arm64 build · wrapper-side
-"start new chat?" prompt · Start Menu shortcut (Apps & features entry covers "change later").
+## 5. Distribution and trust
+
+- Releases are built by `.github/workflows/release.yml` on a `v*` tag. It refuses tags whose commit is not
+  on `main`, runs the tests, builds with the tag as version, and publishes
+  `claude-here-<tag>-windows-amd64.exe`, a `.zip`, `SHA256SUMS.txt` and a GitHub build-provenance
+  attestation. The release is created as a draft with all files attached, then published (releases
+  are immutable once published).
+- The exe is unsigned: SmartScreen may warn; Smart App Control blocks unsigned apps outright. Plan:
+  apply to the SignPath Foundation (free code signing for open source) after v0.1.0.
+- v2: a Microsoft Store MSIX build. The Store signs packages for free, and a packaged
+  `IExplorerCommand` handler (C++) can appear in the Windows 11 top-level menu. That needs its own
+  branding, and Claude must be launched outside the package container.
+
+## 6. Repository (`dev-fJ-del/claude-here`, public)
+
+- Only the owner can push or merge; anyone can open issues or fork and open PRs. No collaborators,
+  no deploy keys.
+- Rulesets: `main` can't be force-pushed or deleted (no bypass); changes to `main` need a PR with the
+  `test` check passing and 0 approvals (a sole owner can't approve their own PR; owner may bypass);
+  only the owner can create `v*` tags, and tags can't be moved or deleted.
+- Private vulnerability reporting, secret scanning with push protection, Dependabot alerts and
+  updates, immutable releases.
+- Actions: GitHub-owned actions only, pinned to commit SHAs; default token read-only; Actions can't
+  approve PRs; workflow runs from outside contributors need approval; no `pull_request_target` or
+  `workflow_run`.
+
+## 7. Cut from v1
+HKLM fallback · npm/`.cmd` support · PATH refresh at click time · console title · arm64 build ·
+wrapper-side "start a new chat?" prompt · Start Menu shortcut (the Settings → Apps entry covers "change later").

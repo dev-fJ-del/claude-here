@@ -1,0 +1,71 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+# Nothing by default; the job below gets only what publishing needs.
+permissions: {}
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write     # create the GitHub release
+      id-token: write     # sign the build provenance (Sigstore)
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tag must point at a commit on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "$env:GITHUB_REF_NAME is not on main; refusing to release" }
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Test
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
+          go test -count=1 ./...
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+      - name: Build
+        env:
+          TAG: ${{ github.ref_name }}
+          CGO_ENABLED: '0'
+        run: |
+          New-Item -ItemType Directory build, dist | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.version=$env:TAG" -o build/claude-here.exe .
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          Copy-Item build/claude-here.exe "dist/claude-here-$env:TAG-windows-amd64.exe"
+          Compress-Archive -Path build/claude-here.exe -DestinationPath "dist/claude-here-$env:TAG-windows-amd64.zip"
+          Get-ChildItem dist -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
+
+      # Created as a draft with all files attached, then published: releases are
+      # immutable once published, so nothing can be added or swapped afterwards.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:TAG (Get-ChildItem dist -File).FullName --draft --verify-tag --title $env:TAG --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "creating the release failed" }
+          gh release edit $env:TAG --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "publishing the release failed" }
