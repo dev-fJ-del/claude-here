@@ -258,6 +258,7 @@ type AppsEntry struct {
 	InstallDir string
 	Version    string
 	SizeKB     uint32
+	Icon       string // same icon as the menu items, "path,index"
 }
 
 // WriteAppsEntry registers claude-here in Settings > Apps, with Modify running
@@ -269,11 +270,15 @@ func (s Store) WriteAppsEntry(a AppsEntry) error {
 	}
 	defer k.Close()
 	quoted := `"` + a.Exe + `"`
+	icon := a.Icon
+	if icon == "" {
+		icon = a.Exe + ",0"
+	}
 	strs := []struct{ name, value string }{
 		{"DisplayName", "claude-here (Explorer menu for Claude Code)"},
 		{"DisplayVersion", a.Version},
 		{"Publisher", "dev-fJ-del"},
-		{"DisplayIcon", a.Exe + ",0"},
+		{"DisplayIcon", icon},
 		{"InstallLocation", a.InstallDir},
 		{"UninstallString", quoted + " uninstall"},
 		{"ModifyPath", quoted + " setup"},

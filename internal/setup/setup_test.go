@@ -83,13 +83,44 @@ func TestFlagsSkipQuestions(t *testing.T) {
 	}
 }
 
+func TestPartialFlagsKeepCurrentAndNeverAsk(t *testing.T) {
+	opts, err := ParseFlags([]string{"-open=off"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Installed with resume on, continue/init off, neutral icon; stdin is empty.
+	cur := map[string]bool{"open": true, "resume": true}
+	a, out, err := ask(t, "", opts, cur, true, IconNeutral)
+	if err != nil {
+		t.Fatalf("scripted setup read input: %v", err)
+	}
+	if out != "" {
+		t.Errorf("asked questions: %q", out)
+	}
+	want := map[string]bool{"open": false, "resume": true, "continue": false, "init": false}
+	for id, v := range want {
+		if a.Enabled[id] != v {
+			t.Errorf("%s = %v, want %v", id, a.Enabled[id], v)
+		}
+	}
+	if a.Icon != IconNeutral {
+		t.Errorf("icon = %q, want kept %q", a.Icon, IconNeutral)
+	}
+
+	// First install with only -icon: every item takes the first-install default (on).
+	opts, _ = ParseFlags([]string{"-icon=claude"}, io.Discard)
+	a, _, err = ask(t, "", opts, nil, false, "")
+	if err != nil || !a.Enabled["open"] || !a.Enabled["init"] {
+		t.Errorf("first-install scripted defaults: %+v, %v", a, err)
+	}
+}
+
 func TestEOFAborts(t *testing.T) {
 	if _, _, err := ask(t, "y\n", Options{}, nil, false, ""); !errors.Is(err, ErrAborted) {
 		t.Fatalf("err = %v, want ErrAborted", err)
 	}
 	// A final answer without a trailing newline still counts.
-	opts, _ := ParseFlags([]string{"-open=on", "-resume=on", "-continue=on", "-init=on"}, io.Discard)
-	if a, _, err := ask(t, "2", opts, nil, false, ""); err != nil || a.Icon != IconNeutral {
+	if a, _, err := ask(t, "y\ny\ny\ny\n2", Options{}, nil, false, ""); err != nil || a.Icon != IconNeutral {
 		t.Fatalf("got %+v, %v", a, err)
 	}
 }

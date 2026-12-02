@@ -18,6 +18,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/dev-fJ-del/claude-here/internal/winapi"
 )
 
 // ErrClaudeNotFound means no usable native claude.exe was found.
@@ -63,22 +65,42 @@ func ResolveClaude(recorded string) (string, error) {
 	return firstNativeExe(candidates)
 }
 
-// FindClaudeForSetup locates claude.exe when setup runs: an explicit path if
-// given, else claude.exe on PATH (absolute entries only), else the standard
-// native install location. Only a native .exe is accepted, never an npm
-// claude.cmd shim, which would run via cmd.exe and search the current folder.
-func FindClaudeForSetup(explicit string) (string, error) {
+// FindClaudeForSetup locates claude.exe when setup runs. Order: an explicit
+// path if given (and nothing else); the path recorded by an earlier setup;
+// claude.exe in an absolute PATH folder; the standard native install
+// location. Only a native .exe is accepted, never an npm claude.cmd shim,
+// which would run via cmd.exe and search the current folder.
+func FindClaudeForSetup(explicit, recorded string) (string, error) {
 	if explicit != "" {
 		return firstNativeExe([]string{explicit})
 	}
-	var candidates []string
-	if p, err := exec.LookPath("claude.exe"); err == nil && filepath.IsAbs(p) {
-		candidates = append(candidates, p)
-	}
+	candidates := append([]string{recorded}, PathCandidates(os.Getenv("PATH"))...)
 	if def, err := DefaultClaudePath(); err == nil {
 		candidates = append(candidates, def)
 	}
 	return firstNativeExe(candidates)
+}
+
+// PathCandidates returns <folder>\claude.exe for each absolute folder in a
+// PATH value. Relative entries (including ".") are skipped, so the current
+// folder is never searched.
+func PathCandidates(pathEnv string) []string {
+	var out []string
+	for _, dir := range filepath.SplitList(pathEnv) {
+		dir = strings.Trim(dir, `"`)
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		out = append(out, filepath.Join(dir, "claude.exe"))
+	}
+	return out
+}
+
+// IsRoot reports whether dir is the root of a drive or network share.
+func IsRoot(dir string) bool {
+	p := filepath.Clean(dir)
+	vol := filepath.VolumeName(p)
+	return vol != "" && (strings.EqualFold(p, vol) || strings.EqualFold(p, vol+`\`))
 }
 
 func firstNativeExe(candidates []string) (string, error) {
@@ -124,6 +146,10 @@ func Run(claude, dir string, args []string) (Result, error) {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = ChildEnv(os.Environ())
 
+	// Put the console back the way it was once Claude exits, however it exits.
+	restore := winapi.SaveConsole()
+	defer restore()
+
 	// Claude shares this console, so Ctrl+C and Ctrl+Break reach both
 	// processes. Catching them here (instead of SetConsoleCtrlHandler(NULL,
 	// TRUE) or signal.Ignore, which the child would inherit) keeps this
@@ -156,6 +182,12 @@ func Run(claude, dir string, args []string) (Result, error) {
 	return res, nil
 }
 
+// statusControlCExit (0xC000013A) is the exit code of a process ended by Ctrl+C.
+const statusControlCExit = 0xC000013A
+
 // ShouldPause reports whether to keep the window open after Claude exits so
-// the user can read what happened.
-func ShouldPause(r Result) bool { return !r.Closing && r.ExitCode != 0 }
+// the user can read what happened: on errors, but not when the user closed
+// the window or pressed Ctrl+C.
+func ShouldPause(r Result) bool {
+	return !r.Closing && r.ExitCode != 0 && uint32(r.ExitCode) != statusControlCExit
+}

@@ -6,6 +6,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/dev-fJ-del/claude-here/internal/menu"
 )
 
 // When run with CLAUDE_HERE_HELPER set, the test binary acts as a fake
@@ -161,8 +165,98 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestShouldPauseWhenClosing(t *testing.T) {
-	if ShouldPause(Result{ExitCode: 1, Closing: true}) {
-		t.Error("must not pause while the window is closing")
+func TestShouldPause(t *testing.T) {
+	cases := []struct {
+		r    Result
+		want bool
+	}{
+		{Result{ExitCode: 0}, false},
+		{Result{ExitCode: 1}, true},
+		{Result{ExitCode: 1, Closing: true}, false},
+		{Result{ExitCode: 0xC000013A}, false}, // ended by Ctrl+C
+	}
+	for _, c := range cases {
+		if got := ShouldPause(c.r); got != c.want {
+			t.Errorf("ShouldPause(%+v) = %v, want %v", c.r, got, c.want)
+		}
+	}
+}
+
+func TestPathCandidates(t *testing.T) {
+	got := PathCandidates(`.;relative\bin;"C:\Program Files\x";;C:\tools`)
+	want := []string{`C:\Program Files\x\claude.exe`, `C:\tools\claude.exe`}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestFindClaudeForSetup(t *testing.T) {
+	recorded := filepath.Join(t.TempDir(), "claude.exe")
+	onPath := filepath.Join(t.TempDir(), "claude.exe")
+	for _, p := range []string{recorded, onPath} {
+		if err := os.WriteFile(p, []byte("MZ"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A planted claude.exe in the current folder, with "." on PATH, must lose.
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "claude.exe"), []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+	t.Setenv("PATH", ".;"+filepath.Dir(onPath))
+
+	if got, err := FindClaudeForSetup("", recorded); err != nil || got != recorded {
+		t.Errorf("recorded path not kept: %q, %v", got, err)
+	}
+	if got, err := FindClaudeForSetup("", filepath.Join(t.TempDir(), "gone.exe")); err != nil || got != onPath {
+		t.Errorf("PATH fallback: %q, %v; want %q", got, err, onPath)
+	}
+	if got, err := FindClaudeForSetup(onPath, recorded); err != nil || got != onPath {
+		t.Errorf("explicit path not preferred: %q, %v", got, err)
+	}
+	if _, err := FindClaudeForSetup(`.\claude.exe`, recorded); err == nil {
+		t.Error("explicit relative path accepted")
+	}
+}
+
+func TestIsRoot(t *testing.T) {
+	for p, want := range map[string]bool{
+		`D:\`: true, `D:\\.`: true, `\\srv\share\`: true, `\\srv\share`: true,
+		`D:\proj`: false, `\\srv\share\proj`: false,
+	} {
+		if IsRoot(p) != want {
+			t.Errorf("IsRoot(%q) = %v, want %v", p, !want, want)
+		}
+	}
+}
+
+// TestRegistryCommandRoundTrip follows a path the way Explorer does: substitute
+// it into the registry command, split the command line with Windows' rules,
+// and normalise the folder argument.
+func TestRegistryCommandRoundTrip(t *testing.T) {
+	base := t.TempDir()
+	odd := filepath.Join(base, `My Project & co (1) 100%`)
+	if err := os.Mkdir(odd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vol := filepath.VolumeName(base)
+	exe := `C:\Users\A B\AppData\Local\Programs\claude-here\claude-here.exe`
+	for _, loc := range menu.Locations {
+		for _, clicked := range []string{odd, vol + `\`} {
+			it, _ := menu.ItemByID("resume")
+			line := strings.Replace(menu.Command(exe, it, loc), loc.Placeholder, clicked, 1)
+			args, err := windows.DecomposeCommandLine(line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(args) != 4 || args[0] != exe || args[1] != "launch" || args[2] != "resume" {
+				t.Fatalf("%s: split %q into %q", loc.Name, line, args)
+			}
+			got, err := NormalizeDir(args[3])
+			if err != nil || !strings.EqualFold(got, filepath.Clean(clicked)) {
+				t.Errorf("%s %q: got %q, %v", loc.Name, clicked, got, err)
+			}
+		}
 	}
 }

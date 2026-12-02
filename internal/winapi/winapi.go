@@ -1,4 +1,5 @@
-// Package winapi wraps the few Windows calls not covered by x/sys/windows.
+// Package winapi wraps the few Windows console and shell calls not covered by
+// x/sys/windows.
 package winapi
 
 import (
@@ -13,6 +14,7 @@ import (
 var (
 	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
 	procGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
+	procReadConsoleInputW     = kernel32.NewProc("ReadConsoleInputW")
 	shell32                   = windows.NewLazySystemDLL("shell32.dll")
 	procSHChangeNotify        = shell32.NewProc("SHChangeNotify")
 )
@@ -32,8 +34,61 @@ func IsConsole(f *os.File) bool {
 	return windows.GetConsoleMode(windows.Handle(f.Fd()), &mode) == nil
 }
 
-// WaitForKey prints prompt and waits for one key press. Keys typed earlier are
-// discarded first so they cannot dismiss the message unread.
+// SaveConsole records the console input and output modes and returns a
+// function that restores them. Call the function after a child process exits:
+// if the child died with mouse/focus/paste reporting switched on, those would
+// otherwise turn mouse moves and focus changes into keystrokes.
+func SaveConsole() (restore func()) {
+	in, out := windows.Handle(os.Stdin.Fd()), windows.Handle(os.Stdout.Fd())
+	var inMode, outMode uint32
+	inOK := windows.GetConsoleMode(in, &inMode) == nil
+	outOK := windows.GetConsoleMode(out, &outMode) == nil
+	return func() {
+		var cur uint32
+		if outOK && windows.GetConsoleMode(out, &cur) == nil && cur&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
+			// Mouse, focus and bracketed-paste reporting off; cursor visible.
+			fmt.Fprint(os.Stdout, "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[?25h")
+		}
+		if outOK {
+			_ = windows.SetConsoleMode(out, outMode)
+		}
+		if inOK {
+			_ = windows.SetConsoleMode(in, inMode)
+		}
+	}
+}
+
+// inputRecord is the KEY_EVENT layout of the Win32 INPUT_RECORD (20 bytes).
+type inputRecord struct {
+	EventType uint16
+	_         uint16
+	KeyDown   int32
+	Repeat    uint16
+	VirtKey   uint16
+	ScanCode  uint16
+	Char      uint16
+	CtrlState uint32
+}
+
+// Compile-time check that inputRecord is exactly 20 bytes.
+var (
+	_ [unsafe.Sizeof(inputRecord{}) - 20]byte
+	_ [20 - unsafe.Sizeof(inputRecord{})]byte
+)
+
+const keyEvent = 0x0001
+
+func isModifier(vk uint16) bool {
+	switch vk {
+	case 0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0x90, 0x91, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5:
+		return true
+	}
+	return false
+}
+
+// WaitForKey prints prompt and waits for a real key press. Keys typed earlier
+// are discarded, mouse and focus events are ignored, and Ctrl+C counts as a
+// key press instead of killing the process.
 func WaitForKey(prompt string) {
 	fmt.Fprint(os.Stderr, prompt)
 	defer fmt.Fprintln(os.Stderr)
@@ -43,12 +98,21 @@ func WaitForKey(prompt string) {
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 		return
 	}
-	_ = windows.FlushConsoleInputBuffer(h)
-	_ = windows.SetConsoleMode(h, mode&^(windows.ENABLE_LINE_INPUT|windows.ENABLE_ECHO_INPUT))
+	// No processed input: Ctrl+C arrives as an ordinary key event.
+	_ = windows.SetConsoleMode(h, 0)
 	defer windows.SetConsoleMode(h, mode)
-	var buf [1]uint16
-	var n uint32
-	_ = windows.ReadConsole(h, &buf[0], 1, &n, nil)
+	_ = windows.FlushConsoleInputBuffer(h)
+	var rec inputRecord
+	for {
+		var n uint32
+		r, _, _ := procReadConsoleInputW.Call(uintptr(h), uintptr(unsafe.Pointer(&rec)), 1, uintptr(unsafe.Pointer(&n)))
+		if r == 0 {
+			return
+		}
+		if n == 1 && rec.EventType == keyEvent && rec.KeyDown != 0 && !isModifier(rec.VirtKey) {
+			return
+		}
+	}
 }
 
 // NotifyAssocChanged tells Explorer that shell registrations changed.

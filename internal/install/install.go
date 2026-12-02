@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -140,48 +138,51 @@ func CleanupOld(dir string) {
 	}
 }
 
-// RunningFrom reports whether exe is inside dir.
-func RunningFrom(exe, dir string) bool {
-	rel, err := filepath.Rel(dir, filepath.Dir(exe))
-	return err == nil && rel == "."
-}
+const trashPrefix = "claude-here-removed-"
 
-// CheckRemovable validates dir before it is deleted by ScheduleRemoval: it
-// must be a claude-here folder and contain no characters cmd.exe would treat
-// specially.
-func CheckRemovable(dir string) error {
+// Remove deletes the install folder right away. Windows won't delete a
+// running program (this uninstaller, or the launcher behind an open Claude
+// window) but does allow moving it, so such files are moved into a new folder
+// in %TEMP% instead; CleanupTrash deletes them on a later run. No helper
+// process or delayed deletion is involved, so a quick reinstall is never
+// affected. It returns the %TEMP% folder used, if any.
+func Remove(dir string) (moved string, err error) {
 	if !filepath.IsAbs(dir) || !strings.EqualFold(filepath.Base(dir), dirName) {
-		return fmt.Errorf("refusing to remove unexpected folder %q", dir)
+		return "", fmt.Errorf("refusing to remove unexpected folder %q", dir)
 	}
-	if strings.ContainsAny(dir, "\"%^!&|<>()\r\n") {
-		return fmt.Errorf("folder path has characters that cannot be passed safely to cmd.exe: %q", dir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	return nil
+	if err != nil {
+		return "", err
+	}
+	var errs []error
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if os.RemoveAll(p) == nil {
+			continue
+		}
+		if moved == "" {
+			if moved, err = os.MkdirTemp("", trashPrefix); err != nil {
+				return "", err
+			}
+		}
+		if err := os.Rename(p, filepath.Join(moved, e.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := os.Remove(dir); err != nil {
+		errs = append(errs, err)
+	}
+	return moved, errors.Join(errs...)
 }
 
-// ScheduleRemoval deletes dir a few seconds after this process exits, via a
-// hidden, detached cmd.exe. Windows does not let a running program delete its
-// own executable.
-func ScheduleRemoval(dir string) error {
-	if err := CheckRemovable(dir); err != nil {
-		return err
+// CleanupTrash deletes folders left in %TEMP% by earlier uninstalls. Files
+// still in use are skipped and retried next time.
+func CleanupTrash() {
+	matches, _ := filepath.Glob(filepath.Join(os.TempDir(), trashPrefix+"*"))
+	for _, m := range matches {
+		_ = os.RemoveAll(m)
 	}
-	sys, err := windows.GetSystemDirectory()
-	if err != nil {
-		return err
-	}
-	cmdExe := filepath.Join(sys, "cmd.exe")
-	ping := filepath.Join(sys, "PING.EXE")
-	// /s: strip exactly the outer quotes around the command string.
-	line := fmt.Sprintf(`"%s" /d /q /s /c ""%s" -n 4 127.0.0.1 >nul & rd /s /q "%s""`, cmdExe, ping, dir)
-	cmd := exec.Command(cmdExe)
-	cmd.Dir = sys
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine:       line,
-		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
 }

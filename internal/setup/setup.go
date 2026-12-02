@@ -69,15 +69,20 @@ func ParseFlags(args []string, errOut io.Writer) (Options, error) {
 	return opts, nil
 }
 
+// Scripted reports whether any item or icon was given as a flag. Scripted
+// setup never asks anything: omitted choices keep their current value (or the
+// first-install default), so automation can't hang or abort on input.
+func (o Options) Scripted() bool { return len(o.Items) > 0 || o.Icon != "" }
+
 // Answers is the final selection.
 type Answers struct {
 	Enabled map[string]bool
 	Icon    string
 }
 
-// Ask fills in every answer not given as a flag by asking on in/out.
-// Defaults are the current state if installed, otherwise everything on and
-// the Claude icon.
+// Ask fills in every answer not given as a flag. Defaults are the current
+// state if installed, otherwise everything on and the Claude icon. In
+// scripted mode the defaults are used without asking.
 func Ask(in *bufio.Reader, out io.Writer, opts Options, current map[string]bool, installed bool, currentIcon string) (Answers, error) {
 	a := Answers{Enabled: map[string]bool{}, Icon: opts.Icon}
 	asked := false
@@ -86,13 +91,17 @@ func Ask(in *bufio.Reader, out io.Writer, opts Options, current map[string]bool,
 			a.Enabled[it.ID] = v
 			continue
 		}
-		if !asked {
-			fmt.Fprintln(out, "Which menu items do you want? Press Enter to keep the default (capital letter).")
-			asked = true
-		}
 		def := true
 		if installed {
 			def = current[it.ID]
+		}
+		if opts.Scripted() {
+			a.Enabled[it.ID] = def
+			continue
+		}
+		if !asked {
+			fmt.Fprintln(out, "Which menu items do you want? Press Enter to keep the default (capital letter).")
+			asked = true
 		}
 		v, err := askYesNo(in, out, fmt.Sprintf("  %-26s %-20s", it.Label, "("+cmdText(it)+")"), def)
 		if err != nil {
@@ -104,6 +113,10 @@ func Ask(in *bufio.Reader, out io.Writer, opts Options, current map[string]bool,
 		def := IconClaude
 		if installed && currentIcon == IconNeutral {
 			def = IconNeutral
+		}
+		if opts.Scripted() {
+			a.Icon = def
+			return a, nil
 		}
 		v, err := askIcon(in, out, def)
 		if err != nil {

@@ -2,6 +2,7 @@ package menu
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 // scratch returns a store rooted at a throwaway HKCU key that is deleted after the test.
 func scratch(t *testing.T) Store {
 	t.Helper()
-	prefix := fmt.Sprintf(`Software\claude-here-test-%d`, time.Now().UnixNano())
+	prefix := fmt.Sprintf(`Software\claude-here-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
 	t.Cleanup(func() {
 		if err := deleteTree(registry.CURRENT_USER, prefix); err != nil {
 			t.Errorf("cleanup: %v", err)

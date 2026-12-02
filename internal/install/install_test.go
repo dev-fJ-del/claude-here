@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,31 +105,56 @@ func sameContent(t *testing.T, a, b string) bool {
 	return string(ha) == string(hb)
 }
 
-func TestRunningFrom(t *testing.T) {
-	dir := `C:\Users\a\AppData\Local\Programs\claude-here`
-	if !RunningFrom(dir+`\claude-here.exe`, dir) {
-		t.Error("should be inside")
+func TestRemoveWhileRunning(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if RunningFrom(`C:\Users\a\Downloads\claude-here.exe`, dir) {
-		t.Error("should be outside")
+	// A profile path with characters cmd.exe treats specially must not matter.
+	dir := filepath.Join(t.TempDir(), "R&D (100%)", dirName)
+	dst, err := Install(self, dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	write(t, filepath.Join(dir, "extra.txt"), "x")
 
-func TestCheckRemovable(t *testing.T) {
-	good := `C:\Users\a\AppData\Local\Programs\claude-here`
-	if err := CheckRemovable(good); err != nil {
-		t.Errorf("rejected %q: %v", good, err)
+	running := exec.Command(dst, "-test.run=^$")
+	running.Env = append(os.Environ(), "CLAUDE_HERE_SLEEP=1")
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
 	}
-	for _, bad := range []string{
-		`C:\Users\a\AppData\Local\Programs`,
-		`C:\`,
-		`claude-here`,
-		`C:\Users\a&b\AppData\Local\Programs\claude-here`,
-		`C:\Users\100%\AppData\Local\Programs\claude-here`,
-		`C:\Users\a"b\AppData\Local\Programs\claude-here`,
-	} {
-		if err := CheckRemovable(bad); err == nil {
-			t.Errorf("accepted %q", bad)
+	defer func() { _ = running.Process.Kill(); _, _ = running.Process.Wait() }()
+
+	moved, err := Remove(dir)
+	if err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("install folder still exists: %v", err)
+	}
+	if moved == "" || !strings.HasPrefix(filepath.Base(moved), trashPrefix) {
+		t.Fatalf("running exe not moved to a trash folder: %q", moved)
+	}
+	if _, err := os.Stat(filepath.Join(moved, ExeName)); err != nil {
+		t.Errorf("moved exe missing: %v", err)
+	}
+	// (moved != "" also proves the exe was locked by the running copy.)
+	_ = running.Process.Kill()
+	_, _ = running.Process.Wait()
+	for i := 0; i < 20; i++ {
+		if os.RemoveAll(moved) == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	// Removing again is a no-op; unexpected folders are refused.
+	if _, err := Remove(dir); err != nil {
+		t.Errorf("second Remove: %v", err)
+	}
+	for _, bad := range []string{t.TempDir(), `C:\`, "claude-here"} {
+		if _, err := Remove(bad); err == nil {
+			t.Errorf("Remove accepted %q", bad)
 		}
 	}
 }

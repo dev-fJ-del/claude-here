@@ -11,12 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/dev-fJ-del/claude-here/internal/install"
 	"github.com/dev-fJ-del/claude-here/internal/launch"
 	"github.com/dev-fJ-del/claude-here/internal/menu"
 	"github.com/dev-fJ-del/claude-here/internal/setup"
 	"github.com/dev-fJ-del/claude-here/internal/winapi"
-	"golang.org/x/sys/windows"
 )
 
 // version is set at release build time with -ldflags "-X main.version=...".
@@ -61,7 +62,8 @@ Usage:
   claude-here uninstall       remove all menu items and the installed copy
   claude-here version
 
-Setup flags (any not given are asked interactively):
+Setup flags. With none, setup asks; with any, it asks nothing and keeps
+current settings for the ones left out:
   -open=on|off  -resume=on|off  -continue=on|off  -init=on|off
   -icon=claude|neutral        -claude-path=C:\path\to\claude.exe
 
@@ -79,11 +81,13 @@ func pauseIfOwnConsole() {
 }
 
 func cmdSetup(args []string) int {
-	defer pauseIfOwnConsole()
 	opts, err := setup.ParseFlags(args, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "claude-here:", err)
 		return 2
+	}
+	if !opts.Scripted() {
+		defer pauseIfOwnConsole()
 	}
 	store := menu.Default()
 
@@ -98,13 +102,16 @@ func cmdSetup(args []string) int {
 	current := menu.Enabled(states)
 	installed := haveCfg || len(current) > 0
 
-	claude, err := launch.FindClaudeForSetup(opts.ClaudePath)
+	claude, err := launch.FindClaudeForSetup(opts.ClaudePath, cfg.ClaudePath)
 	if err != nil {
 		return fail("%v.\nInstall Claude Code first (%s), or pass -claude-path=C:\\path\\to\\claude.exe", err, setupURL)
 	}
 	fmt.Printf("claude-here %s (unofficial; not affiliated with Anthropic)\n", version)
-	fmt.Printf("Claude Code: %s\n\n", claude)
+	fmt.Printf("Claude Code: %s\n", claude)
 
+	if !opts.Scripted() {
+		fmt.Println()
+	}
 	answers, err := setup.Ask(bufio.NewReader(os.Stdin), os.Stdout, opts, current, installed, cfg.Icon)
 	if err != nil {
 		if errors.Is(err, setup.ErrAborted) {
@@ -127,6 +134,7 @@ func cmdSetup(args []string) int {
 		return fail("installing to %s: %v", dir, err)
 	}
 	install.CleanupOld(dir)
+	install.CleanupTrash()
 
 	icon, err := iconValue(answers.Icon, claude)
 	if err != nil {
@@ -142,13 +150,12 @@ func cmdSetup(args []string) int {
 	if fi, err := os.Stat(exe); err == nil {
 		sizeKB = uint32(fi.Size() / 1024)
 	}
-	if err := store.WriteAppsEntry(menu.AppsEntry{Exe: exe, InstallDir: dir, Version: version, SizeKB: sizeKB}); err != nil {
+	if err := store.WriteAppsEntry(menu.AppsEntry{Exe: exe, InstallDir: dir, Version: version, SizeKB: sizeKB, Icon: icon}); err != nil {
 		return fail("adding Settings > Apps entry: %v", err)
 	}
 	winapi.NotifyAssocChanged()
 
-	problems := checkEntries(store, exe, icon, answers.Enabled)
-	if len(problems) > 0 {
+	if problems := checkEntries(store, exe, icon, answers.Enabled); len(problems) > 0 {
 		for _, p := range problems {
 			fmt.Fprintln(os.Stderr, "problem:", p)
 		}
@@ -221,6 +228,9 @@ func cmdLaunch(args []string) int {
 	if err != nil {
 		return launchFail(err.Error())
 	}
+	if !it.OnDrive && launch.IsRoot(dir) {
+		return launchFail(fmt.Sprintf("%q is not run on a whole drive (%s). Open a project folder instead.", it.Label, dir))
+	}
 	cfg, _, _ := menu.Default().LoadConfig()
 	claude, err := launch.ResolveClaude(cfg.ClaudePath)
 	if err != nil {
@@ -231,8 +241,12 @@ func cmdLaunch(args []string) int {
 		return launchFail(fmt.Sprintf("could not start Claude Code: %v", err))
 	}
 	if launch.ShouldPause(res) {
-		fmt.Fprintf(os.Stderr, "\nClaude Code exited with code %d.", res.ExitCode)
-		winapi.WaitForKey("\nPress any key to close...")
+		if it.ID == "continue" && res.ExitCode == 1 {
+			fmt.Fprint(os.Stderr, "\nThere is no earlier chat in this folder to continue.\nUse \"Open with Claude Code\" to start a new one.\n")
+		} else {
+			fmt.Fprintf(os.Stderr, "\nClaude Code exited with code %d.\n", res.ExitCode)
+		}
+		winapi.WaitForKey("Press any key to close...")
 	}
 	return 0
 }
@@ -245,37 +259,64 @@ func launchFail(msg string) int {
 
 func cmdStatus() int {
 	defer pauseIfOwnConsole()
-	store := menu.Default()
 	fmt.Println("claude-here", version)
-	var problems []string
+	dir, err := install.Dir()
+	if err != nil {
+		return fail("finding install folder: %v", err)
+	}
+	report, problems, err := diagnose(menu.Default(), filepath.Join(dir, install.ExeName))
+	if err != nil {
+		return fail("%v", err)
+	}
+	fmt.Print(report)
+	if len(problems) == 0 {
+		fmt.Println("\nNo problems found.")
+		return 0
+	}
+	fmt.Println("\nProblems (run claude-here setup to repair):")
+	for _, p := range problems {
+		fmt.Println("  -", p)
+	}
+	return 1
+}
 
-	dir, _ := install.Dir()
-	exe := filepath.Join(dir, install.ExeName)
-	fmt.Printf("Installed copy: %s %s\n", exe, okMark(fileExists(exe)))
-
+// diagnose describes the installation and lists everything that would stop
+// the menu from working.
+func diagnose(store menu.Store, exe string) (report string, problems []string, err error) {
+	var b strings.Builder
 	cfg, haveCfg, err := store.LoadConfig()
 	if err != nil {
-		return fail("reading settings: %v", err)
+		return "", nil, fmt.Errorf("reading settings: %w", err)
 	}
-	if !haveCfg {
-		fmt.Println("Setup has not been run.")
-	} else {
-		claude, err := launch.ResolveClaude(cfg.ClaudePath)
-		if err != nil {
-			fmt.Printf("Claude Code:    %s (missing)\n", cfg.ClaudePath)
-			problems = append(problems, "claude.exe not found: reinstall Claude Code or run setup")
-		} else {
-			fmt.Printf("Claude Code:    %s (ok)\n", claude)
-		}
-		fmt.Printf("Icon:           %s\n", cfg.Icon)
-	}
-	fmt.Printf("Settings > Apps entry: %s\n", okMark(store.HasAppsEntry()))
-
 	states, err := store.Read()
 	if err != nil {
-		return fail("reading menu entries: %v", err)
+		return "", nil, fmt.Errorf("reading menu entries: %w", err)
 	}
-	fmt.Println("\nMenu items:")
+	anyVerb := len(menu.Enabled(states)) > 0
+
+	exeOK := fileExists(exe)
+	fmt.Fprintf(&b, "Installed copy: %s %s\n", exe, okMark(exeOK))
+	if !exeOK && (anyVerb || haveCfg) {
+		problems = append(problems, "the installed claude-here.exe is missing, so the menu items cannot start")
+	}
+	if !haveCfg {
+		fmt.Fprintln(&b, "Setup has not been run.")
+	} else {
+		if claude, err := launch.ResolveClaude(cfg.ClaudePath); err != nil {
+			fmt.Fprintf(&b, "Claude Code:    %s (missing)\n", cfg.ClaudePath)
+			problems = append(problems, "claude.exe not found: reinstall Claude Code or run setup")
+		} else {
+			fmt.Fprintf(&b, "Claude Code:    %s (ok)\n", claude)
+		}
+		fmt.Fprintf(&b, "Icon:           %s\n", cfg.Icon)
+	}
+	apps := store.HasAppsEntry()
+	fmt.Fprintf(&b, "Settings > Apps entry: %s\n", okMark(apps))
+	if !apps && (anyVerb || haveCfg) {
+		problems = append(problems, "the Settings > Apps entry is missing")
+	}
+
+	fmt.Fprintln(&b, "\nMenu items:")
 	for _, it := range menu.Items {
 		var cols []string
 		present, offered := 0, 0
@@ -298,44 +339,30 @@ func cmdStatus() int {
 		if present > 0 && present < offered {
 			problems = append(problems, it.Label+" is only partly installed")
 		}
-		fmt.Printf("  %-26s %s\n", it.Label, strings.Join(cols, "  "))
+		fmt.Fprintf(&b, "  %-26s %s\n", it.Label, strings.Join(cols, "  "))
 	}
-	if len(problems) == 0 {
-		fmt.Println("\nNo problems found.")
-		return 0
-	}
-	fmt.Println("\nProblems (run claude-here setup to repair):")
-	for _, p := range problems {
-		fmt.Println("  -", p)
-	}
-	return 1
+	return b.String(), problems, nil
 }
 
 func cmdUninstall() int {
 	defer pauseIfOwnConsole()
-	store := menu.Default()
-	if err := store.RemoveAll(); err != nil {
+	if err := menu.Default().RemoveAll(); err != nil {
 		return fail("removing menu entries: %v", err)
 	}
 	winapi.NotifyAssocChanged()
 	fmt.Println("Removed all claude-here menu items and settings.")
 
 	dir, err := install.Dir()
-	if err != nil || !fileExists(dir) {
-		return 0
+	if err != nil {
+		return fail("finding install folder: %v", err)
 	}
-	self, _ := os.Executable()
-	if install.RunningFrom(self, dir) {
-		if err := install.ScheduleRemoval(dir); err != nil {
-			fmt.Printf("Could not remove %s automatically (%v); you can delete it by hand.\n", dir, err)
-			return 0
-		}
-		fmt.Printf("%s will be deleted in a few seconds.\n", dir)
-	} else if err := install.CheckRemovable(dir); err != nil {
-		fmt.Printf("Left %s in place (%v).\n", dir, err)
-	} else if err := os.RemoveAll(dir); err != nil {
+	moved, err := install.Remove(dir)
+	switch {
+	case err != nil:
 		fmt.Printf("Could not fully remove %s: %v\nClose any Claude windows opened from the menu, then delete it by hand.\n", dir, err)
-	} else {
+	case moved != "":
+		fmt.Printf("Deleted %s.\n(Files that were still running were moved to %s and can be deleted later.)\n", dir, moved)
+	default:
 		fmt.Printf("Deleted %s.\n", dir)
 	}
 	return 0
