@@ -184,13 +184,13 @@ func cmdSetup(args []string) int {
 
 // askAnswers asks the setup questions, or none in scripted mode. A different
 // copy run over an existing install (usually a newly downloaded release)
-// first asks one question that keeps the current choices. Running the
-// installed copy, as Settings > Apps > Modify does, always asks everything,
-// and so does an install whose saved icon is unknown (settings removed by
-// hand), because "keep" could not keep it.
+// first asks one question that keeps the current choices, and confirms a
+// downgrade. Any trace of an install counts, so a downgrade is caught even
+// when settings are gone. Running the installed copy, as Settings > Apps >
+// Modify does, always asks everything.
 func askAnswers(in *bufio.Reader, out io.Writer, store menu.Store, opts setup.Options, src, installedExe string, current map[string]bool, installed bool, currentIcon string) (setup.Answers, error) {
-	knownIcon := currentIcon == setup.IconClaude || currentIcon == setup.IconNeutral
-	if !opts.Scripted() && installed && knownIcon && !install.SamePath(src, installedExe) {
+	existing := installed || store.HasAppsEntry() || fileExists(installedExe)
+	if !opts.Scripted() && existing && !install.SamePath(src, installedExe) {
 		a, keep, err := setup.AskUpgrade(in, out, installedVersion(store, installedExe), version, current, currentIcon)
 		if err != nil || keep {
 			return a, err

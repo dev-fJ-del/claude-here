@@ -147,10 +147,12 @@ func TestAskAnswersUpgradeGate(t *testing.T) {
 	if err != nil || strings.Contains(out, "Upgrade") || !strings.Contains(out, full) {
 		t.Errorf("modify: %v\n%s", err, out)
 	}
-	// First install: full questions only.
-	_, out, err = run(setup.Options{}, download, false, "\n\n\n\n\n")
-	if err != nil || strings.Contains(out, "Upgrade") || !strings.Contains(out, full) {
-		t.Errorf("first install: %v\n%s", err, out)
+	// First install (no trace of one anywhere): full questions only.
+	var first strings.Builder
+	a, err = askAnswers(bufio.NewReader(strings.NewReader("\n\n\n\n\n")), &first, scratchStore(t), setup.Options{}, download,
+		filepath.Join(t.TempDir(), "claude-here.exe"), nil, false, "")
+	if err != nil || strings.Contains(first.String(), "Upgrade") || !strings.Contains(first.String(), full) || !a.Enabled["init"] {
+		t.Errorf("first install: %+v, %v\n%s", a, err, first.String())
 	}
 	// Scripted: no questions at all, even over an install.
 	opts, err := setup.ParseFlags([]string{"-init=on"}, io.Discard)
@@ -165,7 +167,8 @@ func TestAskAnswersUpgradeGate(t *testing.T) {
 	if _, out, err = run(setup.Options{}, download, true, "n\n"); !errors.Is(err, setup.ErrAborted) || !strings.Contains(out, full) {
 		t.Errorf("n then end of input: %v\n%s", err, out)
 	}
-	// No saved icon (settings removed by hand): full questions, since "keep" can't keep it.
+	// No saved icon (settings removed by hand): an upgrade goes straight to
+	// the full questions, since "keep" can't keep the icon.
 	var b strings.Builder
 	if _, err := askAnswers(bufio.NewReader(strings.NewReader("\n\n\n\n\n")), &b, s, setup.Options{}, download, installedExe, cur, true, ""); err != nil ||
 		strings.Contains(b.String(), "Upgrade") || !strings.Contains(b.String(), full) {
@@ -189,5 +192,19 @@ func TestAskAnswersUpgradeGate(t *testing.T) {
 		if !errors.Is(err, setup.ErrAborted) || !strings.Contains(out, "older version") || strings.Contains(out, full) {
 			t.Errorf("downgrade, %q: %v\n%s", input, err, out)
 		}
+	}
+
+	// Only the Settings > Apps entry is left (no settings, no menu items): a
+	// downgrade is still caught, and "y" goes on to first-install questions.
+	only := func(input string) (setup.Answers, string, error) {
+		var b strings.Builder
+		a, err := askAnswers(bufio.NewReader(strings.NewReader(input)), &b, s, setup.Options{}, download, installedExe, nil, false, "")
+		return a, b.String(), err
+	}
+	if _, out, err := only("\n"); !errors.Is(err, setup.ErrAborted) || !strings.Contains(out, "older version") || strings.Contains(out, full) {
+		t.Errorf("apps entry only, downgrade: %v\n%s", err, out)
+	}
+	if a, out, err := only("y\n\n\n\n\n\n"); err != nil || !strings.Contains(out, full) || !a.Enabled["init"] {
+		t.Errorf("apps entry only, downgrade accepted: %+v, %v\n%s", a, err, out)
 	}
 }

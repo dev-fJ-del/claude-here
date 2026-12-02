@@ -95,9 +95,9 @@ func TestAskUpgrade(t *testing.T) {
 	}
 }
 
-func TestAskUpgradeNoItemsAndDefaultIcon(t *testing.T) {
+func TestAskUpgradeNoItems(t *testing.T) {
 	var out strings.Builder
-	a, keep, err := AskUpgrade(bufio.NewReader(strings.NewReader("\n")), &out, "v0.1.0", "v0.2.0", nil, "")
+	a, keep, err := AskUpgrade(bufio.NewReader(strings.NewReader("\n")), &out, "v0.1.0", "v0.2.0", nil, IconClaude)
 	if err != nil || !keep {
 		t.Fatalf("keep = %v, err = %v", keep, err)
 	}
@@ -106,5 +106,33 @@ func TestAskUpgradeNoItemsAndDefaultIcon(t *testing.T) {
 	}
 	if len(a.Enabled) != 4 || a.Enabled["open"] || a.Icon != IconClaude {
 		t.Errorf("got %+v, want all off and the Claude icon", a)
+	}
+}
+
+// Without a known saved icon "keep" can't keep it: nothing is asked, except
+// that a downgrade is still confirmed.
+func TestAskUpgradeUnknownIcon(t *testing.T) {
+	cur := map[string]bool{"open": true}
+	for _, icon := range []string{"", "purple"} {
+		var out strings.Builder
+		_, keep, err := AskUpgrade(bufio.NewReader(strings.NewReader("")), &out, "v0.1.0", "v0.2.0", cur, icon)
+		if err != nil || keep || out.String() != "" {
+			t.Errorf("icon %q, upgrade: keep = %v, err = %v, output %q", icon, keep, err, out.String())
+		}
+	}
+	tests := []struct {
+		input string
+		err   error
+	}{{"\n", ErrAborted}, {"n\n", ErrAborted}, {"y\n", nil}, {"", ErrAborted}}
+	for _, tt := range tests {
+		var out strings.Builder
+		_, keep, err := AskUpgrade(bufio.NewReader(strings.NewReader(tt.input)), &out, "v0.3.0", "v0.2.0", cur, "")
+		if keep || !errors.Is(err, tt.err) {
+			t.Errorf("downgrade, %q: keep = %v, err = %v; want false, %v", tt.input, keep, err, tt.err)
+		}
+		s := out.String()
+		if !strings.Contains(s, "is an older version") || !strings.Contains(s, "Install v0.2.0 anyway (n to cancel)? [y/N]") || strings.Contains(s, "Your menu items") {
+			t.Errorf("downgrade, %q: output:\n%s", tt.input, s)
+		}
 	}
 }

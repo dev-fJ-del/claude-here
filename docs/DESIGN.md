@@ -108,6 +108,8 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
   removed on later runs.
 - Upgrade question: when setup runs without flags, claude-here is already installed and the running exe
   is not the installed copy (usually a new download), it asks one question instead of all of them.
+  Any trace of an install counts: saved settings, a menu item, the Settings → Apps entry or the
+  installed exe (review: a downgrade must be caught even when the settings are gone).
   The installed version is read from the installed exe's version information, or, for an exe without
   it (v0.1.0) or a missing one, from the Settings → Apps entry (`DisplayVersion`). The exe comes first
   because a setup that fails after replacing it leaves `DisplayVersion` stale (review). The versions
@@ -119,9 +121,10 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
   - older: "Install vY anyway?" [y/N]
   Yes keeps the current items and icon. No goes on to the full questions, except for a downgrade,
   where No cancels with nothing changed (otherwise its default would not protect anything).
-  Settings → Apps → Modify runs the installed copy, so it always asks everything, and so does an
-  install with no saved icon, which "keep" could not keep (review). Scripted setup never asks. Only
-  copies from v0.2.0 on ask this; v0.1.0 run over a newer install asks every question.
+  Without a known saved icon there is nothing to keep (review: "keep" must not silently change the
+  icon), so an upgrade goes straight to the full questions; a downgrade is still confirmed first.
+  Settings → Apps → Modify runs the installed copy, so it always asks everything. Scripted setup never
+  asks. Only copies from v0.2.0 on ask this; v0.1.0 run over a newer install asks every question.
 - Uninstall removes the registry keys, then **only the files claude-here created** (`claude-here.exe*`).
   Anything else is left, and so is the folder. A folder that is a junction or link is refused outright
   (review: a link to someone's data must never be emptied). Files still running are moved into a

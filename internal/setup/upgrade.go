@@ -18,29 +18,39 @@ import (
 // choose again: the caller then asks the full questions. A declined
 // downgrade, or input that ends, returns ErrAborted.
 //
-// installedVersion is what the last setup recorded ("" if unknown);
+// Keeping needs a known saved icon. Without one (settings removed by hand)
+// nothing is asked and keep is false, except that a downgrade is still
+// confirmed first.
+//
+// installedVersion is the installed copy's version ("" if unknown);
 // thisVersion is the running copy's.
 func AskUpgrade(in *bufio.Reader, out io.Writer, installedVersion, thisVersion string, current map[string]bool, currentIcon string) (a Answers, keep bool, err error) {
-	keepAnswers := Answers{Enabled: map[string]bool{}, Icon: defaultIcon(true, currentIcon)}
+	canKeep := currentIcon == IconClaude || currentIcon == IconNeutral
+	keepAnswers := Answers{Enabled: map[string]bool{}, Icon: currentIcon}
 	for _, it := range menu.Items {
 		keepAnswers.Enabled[it.ID] = current[it.ID]
 	}
 
 	installed, this := showVersion(installedVersion), showVersion(thisVersion)
 	order, known := compareVersions(thisVersion, installedVersion)
+	downgrade := known && order < 0
+	if !canKeep && !downgrade {
+		return Answers{}, false, nil
+	}
 	var status, question string
-	downgrade := false
 	switch {
+	case downgrade:
+		status = fmt.Sprintf("claude-here %s is installed. This copy, %s, is an older version.", installed, this)
+		question = fmt.Sprintf("Install %s anyway and keep these menu items (n to cancel)?", this)
+		if !canKeep {
+			question = fmt.Sprintf("Install %s anyway (n to cancel)?", this)
+		}
 	case known && order > 0:
 		status = fmt.Sprintf("claude-here %s is installed.", installed)
 		question = fmt.Sprintf("Upgrade to %s and keep these menu items (n to choose again)?", this)
 	case known && order == 0:
 		status = fmt.Sprintf("claude-here %s is already installed.", installed)
 		question = "Repair it and keep these menu items (n to choose again)?"
-	case known && order < 0:
-		status = fmt.Sprintf("claude-here %s is installed. This copy, %s, is an older version.", installed, this)
-		question = fmt.Sprintf("Install %s anyway and keep these menu items (n to cancel)?", this)
-		downgrade = true
 	default:
 		status = "claude-here is already installed."
 		if installedVersion != "" {
@@ -50,16 +60,19 @@ func AskUpgrade(in *bufio.Reader, out io.Writer, installedVersion, thisVersion s
 	}
 
 	fmt.Fprintln(out, status)
-	fmt.Fprintln(out, "Your menu items:", describe(keepAnswers))
+	if canKeep {
+		fmt.Fprintln(out, "Your menu items:", describe(keepAnswers))
+	}
 	yes, err := askYesNo(in, out, question, !downgrade)
 	switch {
 	case err != nil:
 		return Answers{}, false, err
-	case yes:
+	case yes && canKeep:
 		return keepAnswers, true, nil
-	case downgrade:
+	case !yes && downgrade:
 		return Answers{}, false, ErrAborted
 	}
+	// Choose again, or a confirmed downgrade with nothing to keep.
 	fmt.Fprintln(out)
 	return Answers{}, false, nil
 }
