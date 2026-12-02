@@ -103,6 +103,27 @@ func TestDiagnose(t *testing.T) {
 	}
 }
 
+// The installed exe's own version wins over the recorded one, which a setup
+// that failed after replacing the exe leaves stale.
+func TestInstalledVersionPrefersExe(t *testing.T) {
+	s := scratchStore(t)
+	exe := `C:\nowhere\claude-here.exe`
+	if err := s.WriteAppsEntry(menu.AppsEntry{Exe: exe, InstallDir: filepath.Dir(exe), Version: "v0.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	old := productVersion
+	t.Cleanup(func() { productVersion = old })
+
+	productVersion = func(string) (string, error) { return "0.3.0", nil }
+	if v := installedVersion(s, exe); v != "0.3.0" {
+		t.Errorf("exe with version info: got %q, want %q", v, "0.3.0")
+	}
+	productVersion = func(string) (string, error) { return "", errors.New("no version information") }
+	if v := installedVersion(s, exe); v != "v0.2.0" {
+		t.Errorf("exe without version info (v0.1.0): got %q, want the recorded %q", v, "v0.2.0")
+	}
+}
+
 // The one-question upgrade is only for a different copy run over an install
 // without flags. Modify (the installed copy), a first install and scripted
 // setup behave as before.

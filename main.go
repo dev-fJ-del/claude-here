@@ -199,12 +199,15 @@ func askAnswers(in *bufio.Reader, out io.Writer, store menu.Store, opts setup.Op
 	return setup.Ask(in, out, opts, current, installed, currentIcon)
 }
 
+// productVersion reads an exe's version; tests replace it.
+var productVersion = winres.ProductVersion
+
 // installedVersion is the installed exe's own version, or failing that (it
 // is missing, or older than v0.2.0 and has no version information) the one
 // the last setup recorded in Settings > Apps. The exe comes first because a
 // setup that failed after replacing it leaves the recorded version behind.
 func installedVersion(store menu.Store, installedExe string) string {
-	if v, err := winres.ProductVersion(installedExe); err == nil && v != "" {
+	if v, err := productVersion(installedExe); err == nil && v != "" {
 		return v
 	}
 	return store.InstalledVersion()
