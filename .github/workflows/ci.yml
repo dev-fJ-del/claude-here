@@ -37,5 +37,14 @@ jobs:
       - name: go test
         run: go test -count=1 ./...
 
+      # Same steps as a release, with a placeholder version.
       - name: build
-        run: go build -trimpath -o claude-here.exe .
+        run: |
+          go run ./tools/genversion -version v0.0.0-ci
+          if ($LASTEXITCODE -ne 0) { throw "generating version info failed" }
+          go build -trimpath -o claude-here.exe .
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          $vi = (Get-Item claude-here.exe).VersionInfo
+          if ($vi.ProductName -ne 'claude-here' -or $vi.ProductVersion -ne '0.0.0-ci') {
+            throw "version info missing or wrong: '$($vi.ProductName)' '$($vi.ProductVersion)'"
+          }
