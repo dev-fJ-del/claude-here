@@ -1,0 +1,10 @@
+# Build output
+*.exe
+*.exe.new
+*.exe.old
+/dist/
+
+# Go test artifacts
+*.test
+*.out
+coverage.*
