@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # Each new version waits 7 days before being proposed, so a compromised
+  # release is more likely to be caught by others first.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
