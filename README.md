@@ -78,6 +78,7 @@ gh attestation verify .\claude-here-v0.1.0-windows-amd64.exe --repo dev-fJ-del/c
 ## Build from source
 
 ```powershell
+go run ./tools/genversion -version v0.0.0-dev   # optional: name and version under Properties > Details
 go build -trimpath -o claude-here.exe .
 .\claude-here.exe setup
 ```

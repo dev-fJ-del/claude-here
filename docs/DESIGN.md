@@ -124,8 +124,15 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
     GitHub build-provenance attestation and creates the release as a draft with all files attached,
     then publishes it. Releases are immutable once published. A draft left by an earlier failed run
     is deleted first, so a re-run works.
+- Release builds embed Windows version information:
+  - Product name `claude-here`, the version from the tag, copyright, and an "unofficial" comment.
+  - It's written by `tools/genversion`, which uses `internal/winres`: a small writer for the
+    resource object (`.syso`) that `go build` links in, with no extra dependencies.
+  - Both workflows read the details back from the built exe and fail if they are wrong.
+  - A test links the object into a real program and reads it back through the Windows API.
 - The exe is unsigned: SmartScreen may warn; Smart App Control blocks unsigned apps outright. Plan:
-  apply to the SignPath Foundation (free code signing for open source) after v0.1.0.
+  apply to the SignPath Foundation (free code signing for open source) after v0.1.0. SignPath
+  requires the product name and version in the exe, hence the version information above.
 - v2: a Microsoft Store MSIX build. The Store signs packages for free, and a packaged
   `IExplorerCommand` handler (C++) can appear in the Windows 11 top-level menu. That needs its own
   branding, and Claude must be launched outside the package container.

@@ -46,8 +46,17 @@ jobs:
           GOARCH: amd64
         run: |
           New-Item -ItemType Directory build, dist | Out-Null
+          $tracked = git ls-files '*.syso'
+          if ($tracked) { throw "committed .syso files would be linked into the exe: $tracked" }
+          go run ./tools/genversion -version $env:TAG
+          if ($LASTEXITCODE -ne 0) { throw "generating version info failed" }
           go build -trimpath -ldflags "-s -w -X main.version=$env:TAG" -o build/claude-here.exe .
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          # Code signing requires the product name and version in the exe.
+          $vi = (Get-Item build/claude-here.exe).VersionInfo
+          if ($vi.ProductName -ne 'claude-here' -or $vi.ProductVersion -ne $env:TAG.Substring(1)) {
+            throw "version info missing or wrong: '$($vi.ProductName)' '$($vi.ProductVersion)'"
+          }
           Copy-Item build/claude-here.exe "dist/claude-here-$env:TAG-windows-amd64.exe"
           Compress-Archive -Path build/claude-here.exe -DestinationPath "dist/claude-here-$env:TAG-windows-amd64.zip"
           $sums = Get-ChildItem dist -File | ForEach-Object {
