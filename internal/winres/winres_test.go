@@ -26,6 +26,7 @@ func TestParseVersion(t *testing.T) {
 		{"v2", [4]uint16{2, 0, 0, 0}, "2", false},
 		{"v1.2.3-rc.1", [4]uint16{1, 2, 3, 0}, "1.2.3-rc.1", true},
 		{"v1.2.3+build.5", [4]uint16{1, 2, 3, 0}, "1.2.3+build.5", false},
+		{"v1.2.3-rc.1+build.5", [4]uint16{1, 2, 3, 0}, "1.2.3-rc.1+build.5", true},
 		{"v65535.0.0", [4]uint16{65535, 0, 0, 0}, "65535.0.0", false},
 	}
 	for _, g := range good {
@@ -34,7 +35,8 @@ func TestParseVersion(t *testing.T) {
 			t.Errorf("ParseVersion(%q) = %+v, %v", g.in, v, err)
 		}
 	}
-	for _, bad := range []string{"", "v", "dev", "vX.1", "v1..2", "v1.2.3.4.5", "v65536.0.0", "v1.02.3", "v-1.0", "v1.2.3 "} {
+	for _, bad := range []string{"", "v", "dev", "vX.1", "v1..2", "v1.2.3.4.5", "v65536.0.0", "v1.02.3", "v-1.0", "v1.2.3 ",
+		"v1.2.3-", "v1.2.3+", "v1.2.3-a/b", "v1.2.3-rc 1", "v1.2.3-ü"} {
 		if v, err := ParseVersion(bad); err == nil {
 			t.Errorf("ParseVersion(%q) accepted: %+v", bad, v)
 		}
@@ -129,7 +131,7 @@ func TestEmbeddedInExe(t *testing.T) {
 	exe := filepath.Join(dir, "vi.exe")
 	cmd := exec.Command(goTool, "build", "-trimpath", "-o", exe, ".")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=", "CGO_ENABLED=0", "GOOS=windows", "GOARCH=amd64")
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=", "GOWORK=off", "CGO_ENABLED=0", "GOOS=windows", "GOARCH=amd64")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build with the .syso failed: %v\n%s", err, out)
 	}
@@ -149,7 +151,8 @@ func TestEmbeddedInExe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fixed.Signature != 0xFEEF04BD || fixed.FileVersionMS != 1<<16|2 || fixed.FileVersionLS != 3<<16 ||
-		fixed.ProductVersionMS != 1<<16|2 || fixed.ProductVersionLS != 3<<16 || fixed.FileFlags != vsFFPrerelease {
+		fixed.ProductVersionMS != 1<<16|2 || fixed.ProductVersionLS != 3<<16 || fixed.FileFlags != vsFFPrerelease ||
+		fixed.FileFlagsMask != 0x3F || fixed.FileOS != 0x00040004 || fixed.FileType != 1 || fixed.FileSubtype != 0 {
 		t.Errorf("fixed info: %+v", *fixed)
 	}
 

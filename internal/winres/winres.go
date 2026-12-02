@@ -50,6 +50,9 @@ func ParseVersion(s string) (Version, error) {
 	if core == "" || len(parts) > 4 {
 		return Version{}, fmt.Errorf("version %q: want 1 to 4 numbers like v1.2.3", s)
 	}
+	if suffix != "" && (len(suffix) == 1 || strings.TrimLeft(suffix[1:], "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-+") != "") {
+		return Version{}, fmt.Errorf("version %q: the suffix may only contain letters, digits, '.', '-' and '+'", s)
+	}
 	var v Version
 	for i, p := range parts {
 		n, err := strconv.ParseUint(p, 10, 16)
