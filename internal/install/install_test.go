@@ -142,10 +142,14 @@ func TestRemoveWhileRunning(t *testing.T) {
 	_ = running.Process.Kill()
 	_, _ = running.Process.Wait()
 	for i := 0; i < 20; i++ {
-		if os.RemoveAll(moved) == nil {
+		CleanupTrash(dir)
+		if _, err := os.Stat(moved); os.IsNotExist(err) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := os.Stat(moved); !os.IsNotExist(err) {
+		t.Errorf("CleanupTrash left %s", moved)
 	}
 
 	// Removing again is a no-op; unexpected folders are refused.

@@ -62,8 +62,8 @@ Usage:
   claude-here uninstall       remove all menu items and the installed copy
   claude-here version
 
-Setup flags. With none, setup asks; with any, it asks nothing and keeps
-current settings for the ones left out:
+Setup flags. With none, setup asks; with any (including -claude-path), it
+asks nothing and keeps current settings for the ones left out:
   -open=on|off  -resume=on|off  -continue=on|off  -init=on|off
   -icon=claude|neutral        -claude-path=C:\path\to\claude.exe
 
@@ -134,7 +134,7 @@ func cmdSetup(args []string) int {
 		return fail("installing to %s: %v", dir, err)
 	}
 	install.CleanupOld(dir)
-	install.CleanupTrash()
+	install.CleanupTrash(dir)
 
 	icon, err := iconValue(answers.Icon, claude)
 	if err != nil {
@@ -241,10 +241,9 @@ func cmdLaunch(args []string) int {
 		return launchFail(fmt.Sprintf("could not start Claude Code: %v", err))
 	}
 	if launch.ShouldPause(res) {
+		fmt.Fprintf(os.Stderr, "\nClaude Code exited with code %d.\n", res.ExitCode)
 		if it.ID == "continue" && res.ExitCode == 1 {
-			fmt.Fprint(os.Stderr, "\nThere is no earlier chat in this folder to continue.\nUse \"Open with Claude Code\" to start a new one.\n")
-		} else {
-			fmt.Fprintf(os.Stderr, "\nClaude Code exited with code %d.\n", res.ExitCode)
+			fmt.Fprint(os.Stderr, "If this folder has no earlier chat, use \"Open with Claude Code\" to start one.\n")
 		}
 		winapi.WaitForKey("Press any key to close...")
 	}
@@ -356,6 +355,11 @@ func cmdUninstall() int {
 	if err != nil {
 		return fail("finding install folder: %v", err)
 	}
+	if !fileExists(dir) {
+		return 0
+	}
+	// Don't hold the folder open as our working directory while removing it.
+	_ = os.Chdir(os.TempDir())
 	moved, err := install.Remove(dir)
 	switch {
 	case err != nil:

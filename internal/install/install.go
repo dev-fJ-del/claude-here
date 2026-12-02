@@ -142,10 +142,11 @@ const trashPrefix = "claude-here-removed-"
 
 // Remove deletes the install folder right away. Windows won't delete a
 // running program (this uninstaller, or the launcher behind an open Claude
-// window) but does allow moving it, so such files are moved into a new folder
-// in %TEMP% instead; CleanupTrash deletes them on a later run. No helper
+// window) but does allow moving it within the same drive, so such files are
+// moved into a trash folder in %TEMP%, or next to the install folder if %TEMP%
+// is on another drive; CleanupTrash deletes them on a later run. No helper
 // process or delayed deletion is involved, so a quick reinstall is never
-// affected. It returns the %TEMP% folder used, if any.
+// affected. It returns the trash folder used, if any.
 func Remove(dir string) (moved string, err error) {
 	if !filepath.IsAbs(dir) || !strings.EqualFold(filepath.Base(dir), dirName) {
 		return "", fmt.Errorf("refusing to remove unexpected folder %q", dir)
@@ -157,32 +158,59 @@ func Remove(dir string) (moved string, err error) {
 	if err != nil {
 		return "", err
 	}
+	trash := map[string]string{} // base folder -> trash folder created in it
+	moveAside := func(p, name string) error {
+		var last error
+		for _, base := range trashBases(dir) {
+			t, ok := trash[base]
+			if !ok {
+				nt, mkErr := os.MkdirTemp(base, trashPrefix)
+				if mkErr != nil {
+					last = mkErr
+					continue
+				}
+				t = nt
+				trash[base] = t
+			}
+			if err := os.Rename(p, filepath.Join(t, name)); err != nil {
+				last = err
+				continue
+			}
+			moved = t
+			return nil
+		}
+		return last
+	}
 	var errs []error
 	for _, e := range entries {
 		p := filepath.Join(dir, e.Name())
 		if os.RemoveAll(p) == nil {
 			continue
 		}
-		if moved == "" {
-			if moved, err = os.MkdirTemp("", trashPrefix); err != nil {
-				return "", err
-			}
-		}
-		if err := os.Rename(p, filepath.Join(moved, e.Name())); err != nil {
+		if err := moveAside(p, e.Name()); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if err := os.Remove(dir); err != nil {
 		errs = append(errs, err)
 	}
+	for _, t := range trash {
+		_ = os.Remove(t) // only succeeds if nothing was moved into it
+	}
 	return moved, errors.Join(errs...)
 }
 
-// CleanupTrash deletes folders left in %TEMP% by earlier uninstalls. Files
-// still in use are skipped and retried next time.
-func CleanupTrash() {
-	matches, _ := filepath.Glob(filepath.Join(os.TempDir(), trashPrefix+"*"))
-	for _, m := range matches {
-		_ = os.RemoveAll(m)
+func trashBases(installDir string) []string {
+	return []string{os.TempDir(), filepath.Dir(installDir)}
+}
+
+// CleanupTrash deletes trash folders left by earlier uninstalls. Files still
+// in use are skipped and retried next time.
+func CleanupTrash(installDir string) {
+	for _, base := range trashBases(installDir) {
+		matches, _ := filepath.Glob(filepath.Join(base, trashPrefix+"*"))
+		for _, m := range matches {
+			_ = os.RemoveAll(m)
+		}
 	}
 }

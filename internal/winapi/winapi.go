@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -101,6 +102,9 @@ func WaitForKey(prompt string) {
 	// No processed input: Ctrl+C arrives as an ordinary key event.
 	_ = windows.SetConsoleMode(h, 0)
 	defer windows.SetConsoleMode(h, mode)
+	// Let late replies to terminal queries from the exited program arrive,
+	// then discard them along with any keys typed earlier.
+	time.Sleep(100 * time.Millisecond)
 	_ = windows.FlushConsoleInputBuffer(h)
 	var rec inputRecord
 	for {

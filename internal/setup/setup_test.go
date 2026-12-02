@@ -107,6 +107,15 @@ func TestPartialFlagsKeepCurrentAndNeverAsk(t *testing.T) {
 		t.Errorf("icon = %q, want kept %q", a.Icon, IconNeutral)
 	}
 
+	// -claude-path alone is also scripted.
+	opts, _ = ParseFlags([]string{`-claude-path=C:\x\claude.exe`}, io.Discard)
+	if !opts.Scripted() {
+		t.Error("-claude-path alone should be scripted")
+	}
+	if _, out, err := ask(t, "", opts, cur, true, IconNeutral); err != nil || out != "" {
+		t.Errorf("-claude-path alone asked questions: %q, %v", out, err)
+	}
+
 	// First install with only -icon: every item takes the first-install default (on).
 	opts, _ = ParseFlags([]string{"-icon=claude"}, io.Discard)
 	a, _, err = ask(t, "", opts, nil, false, "")

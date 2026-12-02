@@ -69,10 +69,10 @@ func ParseFlags(args []string, errOut io.Writer) (Options, error) {
 	return opts, nil
 }
 
-// Scripted reports whether any item or icon was given as a flag. Scripted
-// setup never asks anything: omitted choices keep their current value (or the
-// first-install default), so automation can't hang or abort on input.
-func (o Options) Scripted() bool { return len(o.Items) > 0 || o.Icon != "" }
+// Scripted reports whether any flag was given. Scripted setup never asks
+// anything: omitted choices keep their current value (or the first-install
+// default), so automation can't hang or abort on input.
+func (o Options) Scripted() bool { return len(o.Items) > 0 || o.Icon != "" || o.ClaudePath != "" }
 
 // Answers is the final selection.
 type Answers struct {
