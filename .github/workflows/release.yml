@@ -60,7 +60,7 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7 # long enough to re-run just the publish job
 
   # Signs the provenance and publishes. Runs no project code.
   publish:
@@ -91,11 +91,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          $isDraft = gh release view $env:TAG --json isDraft --jq .isDraft 2>$null
+          $isDraft = "$(gh release view $env:TAG --json isDraft --jq .isDraft 2>&1)".Trim()
           if ($LASTEXITCODE -eq 0) {
             if ($isDraft -ne 'true') { throw "release $env:TAG is already published" }
             gh release delete $env:TAG --yes
             if ($LASTEXITCODE -ne 0) { throw "could not delete the leftover draft" }
+          } elseif ($isDraft -notmatch 'release not found') {
+            throw "could not check for an existing release: $isDraft"
           }
           gh release create $env:TAG (Get-ChildItem dist -File).FullName --draft --verify-tag --title $env:TAG --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "creating the release failed" }
