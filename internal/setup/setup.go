@@ -12,7 +12,8 @@ import (
 	"github.com/dev-fJ-del/claude-here/internal/menu"
 )
 
-// ErrAborted means input ended before all questions were answered.
+// ErrAborted means setup stopped before changing anything: input ended
+// before all questions were answered, or the user declined a downgrade.
 var ErrAborted = errors.New("setup cancelled; nothing was changed")
 
 // Icon choices.
@@ -121,10 +122,7 @@ func Ask(in *bufio.Reader, out io.Writer, opts Options, current map[string]bool,
 		a.Enabled[it.ID] = v
 	}
 	if a.Icon == "" {
-		def := IconClaude
-		if installed && currentIcon == IconNeutral {
-			def = IconNeutral
-		}
+		def := defaultIcon(installed, currentIcon)
 		if opts.Scripted() {
 			a.Icon = def
 			return a, nil
@@ -136,6 +134,15 @@ func Ask(in *bufio.Reader, out io.Writer, opts Options, current map[string]bool,
 		a.Icon = v
 	}
 	return a, nil
+}
+
+// defaultIcon is the icon to suggest: the current one if installed, else
+// the Claude icon.
+func defaultIcon(installed bool, currentIcon string) string {
+	if installed && currentIcon == IconNeutral {
+		return IconNeutral
+	}
+	return IconClaude
 }
 
 func cmdText(it menu.Item) string {

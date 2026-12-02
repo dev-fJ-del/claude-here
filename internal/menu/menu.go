@@ -306,6 +306,18 @@ func (s Store) HasAppsEntry() bool {
 	return true
 }
 
+// InstalledVersion returns the version recorded in the Settings > Apps entry
+// by the last setup, or "" if there is no entry or no version.
+func (s Store) InstalledVersion() string {
+	k, err := registry.OpenKey(s.Root, s.path(uninstallPath), registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	v, _, _ := k.GetStringValue("DisplayVersion")
+	return v
+}
+
 // OwnedKeys lists every key claude-here may create, relative to Root.
 func (s Store) OwnedKeys() []string {
 	var keys []string

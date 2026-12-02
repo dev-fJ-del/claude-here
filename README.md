@@ -48,6 +48,21 @@ so it never needs admin rights. You can delete the downloaded file afterwards.
 > to continue, and that includes a copy you build yourself. Signed releases are planned; see the
 > [code signing policy](#code-signing-policy).
 
+## Update
+
+Download the new release and run it, as when installing. Setup sees that claude-here is installed and asks
+one question:
+
+```text
+claude-here v0.1.0 is installed.
+Your menu items: Open, Resume, Continue, Init (Claude icon)
+Upgrade to v0.2.0 and keep these menu items (n to choose again)? [Y/n]:
+```
+
+Press Enter to upgrade and keep your menu items and icon, or answer `n` to choose them again. Running a
+version older than the installed one asks first and defaults to No. claude-here doesn't check for updates
+itself. To hear about new releases, watch the repository: **Watch → Custom → Releases**.
+
 ## Change or remove
 
 - **Settings → Apps → Installed apps → claude-here → ⋯ → Modify** re-runs setup with your current choices as defaults.
@@ -83,7 +98,9 @@ go build -trimpath -o claude-here.exe .
 .\claude-here.exe setup
 ```
 
-Requires Go (version in `go.mod`). The only dependency is `golang.org/x/sys`.
+Requires Go (version in `go.mod`). The only dependency is `golang.org/x/sys`. The `genversion` step writes
+`rsrc_windows_amd64.syso`, and every later build in that folder embeds it until you delete it or run
+`genversion` again.
 
 ## How it works
 

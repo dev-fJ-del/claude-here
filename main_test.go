@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/dev-fJ-del/claude-here/internal/menu"
+	"github.com/dev-fJ-del/claude-here/internal/setup"
 )
 
 func scratchStore(t *testing.T) menu.Store {
@@ -96,5 +99,65 @@ func TestDiagnose(t *testing.T) {
 	_, problems, _ := diagnose(s, exe)
 	if !hasProblem(problems, "points to a different program") || !hasProblem(problems, "only partly installed") {
 		t.Errorf("outdated/partial entries not reported: %v", problems)
+	}
+}
+
+// The one-question upgrade is only for a different copy run over an install
+// without flags. Modify (the installed copy), a first install and scripted
+// setup behave as before.
+func TestAskAnswersUpgradeGate(t *testing.T) {
+	s := scratchStore(t)
+	dir := t.TempDir()
+	installedExe := filepath.Join(dir, "claude-here.exe")
+	download := filepath.Join(t.TempDir(), "claude-here-v0.2.0-windows-amd64.exe")
+	for _, p := range []string{installedExe, download} {
+		if err := os.WriteFile(p, []byte("MZ"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.WriteAppsEntry(menu.AppsEntry{Exe: installedExe, InstallDir: dir, Version: "v0.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	old := version
+	version = "v0.2.0"
+	t.Cleanup(func() { version = old })
+	cur := map[string]bool{"open": true}
+
+	run := func(opts setup.Options, src string, installed bool, input string) (setup.Answers, string, error) {
+		t.Helper()
+		var out strings.Builder
+		a, err := askAnswers(bufio.NewReader(strings.NewReader(input)), &out, s, opts, src, installedExe, cur, installed, setup.IconClaude)
+		return a, out.String(), err
+	}
+	const full = "Which menu items do you want?"
+
+	// A download run over an install: one question, and Enter keeps everything.
+	a, out, err := run(setup.Options{}, download, true, "\n")
+	if err != nil || !strings.Contains(out, "Upgrade to v0.2.0") || strings.Contains(out, full) || !a.Enabled["open"] || a.Enabled["init"] {
+		t.Errorf("upgrade, Enter: %+v, %v\n%s", a, err, out)
+	}
+	// "n" goes on to the full questions.
+	a, out, err = run(setup.Options{}, download, true, "n\nn\nn\nn\ny\n2\n")
+	if err != nil || !strings.Contains(out, full) || a.Enabled["open"] || !a.Enabled["init"] || a.Icon != setup.IconNeutral {
+		t.Errorf("upgrade, n: %+v, %v\n%s", a, err, out)
+	}
+	// The installed copy itself, as Settings > Apps > Modify runs it: full questions only.
+	_, out, err = run(setup.Options{}, installedExe, true, "\n\n\n\n\n")
+	if err != nil || strings.Contains(out, "Upgrade") || !strings.Contains(out, full) {
+		t.Errorf("modify: %v\n%s", err, out)
+	}
+	// First install: full questions only.
+	_, out, err = run(setup.Options{}, download, false, "\n\n\n\n\n")
+	if err != nil || strings.Contains(out, "Upgrade") || !strings.Contains(out, full) {
+		t.Errorf("first install: %v\n%s", err, out)
+	}
+	// Scripted: no questions at all, even over an install.
+	opts, err := setup.ParseFlags([]string{"-init=on"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, out, err = run(opts, download, true, "")
+	if err != nil || out != "" || !a.Enabled["open"] || !a.Enabled["init"] {
+		t.Errorf("scripted: %+v, %v\n%q", a, err, out)
 	}
 }

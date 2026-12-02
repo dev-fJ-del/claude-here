@@ -35,7 +35,7 @@ Single Go binary `claude-here.exe` (console subsystem, amd64). Dependencies: the
 | Command | Purpose |
 |---|---|
 | *(no args)* | Same as `setup`; what double-clicking does. |
-| `setup [flags]` | Asks Y/n per item and the icon; defaults are the current state if installed, else all on + Claude icon. Then installs, writes the registry, reads it back to verify. |
+| `setup [flags]` | Asks Y/n per item and the icon; defaults are the current state if installed, else all on + Claude icon. A different copy run over an install asks one question instead (see Upgrade question). Then installs, writes the registry, reads it back to verify. |
 | `launch <item> <folder>` | What Explorer runs. |
 | `status` | Shows every owned entry and reports problems (missing exe, missing Apps entry, outdated or partly installed items, missing `claude.exe`). |
 | `uninstall` | Removes every owned registry key and the installed files. |
@@ -106,6 +106,19 @@ with the icon read from the ~400 MB `claude.exe` is not noticeably slow.
   the registry. If replacing the exe fails, the old one is put back and keeps working. If a registry
   step fails afterwards, setup reports it and running setup again repairs it. `.old` copies are
   removed on later runs.
+- Upgrade question: when setup runs without flags, claude-here is already installed and the running exe
+  is not the installed copy (usually a new download), it asks one question instead of all of them.
+  The installed version comes from the Settings → Apps entry (`DisplayVersion`). It is compared with
+  the running one by number, and a release counts as newer than its own pre-releases:
+  - newer: "Upgrade to vY and keep these menu items?" [Y/n]
+  - same: "Repair it and keep these menu items?" [Y/n]
+  - order unknown (a `dev` build, no recorded version, two different pre-releases): "Replace it with
+    this copy?" [Y/n]
+  - older: "Install vY anyway?" [y/N]
+  Yes keeps the current items and icon. No goes on to the full questions, except for a downgrade,
+  where No cancels with nothing changed (otherwise its default would not protect anything).
+  Settings → Apps → Modify runs the installed copy, so it always asks everything. Scripted setup never
+  asks.
 - Uninstall removes the registry keys, then **only the files claude-here created** (`claude-here.exe*`).
   Anything else is left, and so is the folder. A folder that is a junction or link is refused outright
   (review: a link to someone's data must never be emptied). Files still running are moved into a
