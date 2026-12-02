@@ -96,6 +96,58 @@ func PathCandidates(pathEnv string) []string {
 	return out
 }
 
+// ResolvesToRoot reports whether dir is, or after following junctions and
+// symbolic links leads to, the root of a drive, mounted volume or network
+// share. It guards against a misclick, not an attacker, so a target that
+// cannot be determined counts as not a root.
+func ResolvesToRoot(dir string) bool {
+	if IsRoot(dir) {
+		return true
+	}
+	final, err := FinalPath(dir)
+	return err == nil && IsRoot(final)
+}
+
+// FinalPath returns the path dir really refers to after Windows resolves
+// junctions, symbolic links and mount points.
+func FinalPath(dir string) (string, error) {
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return "", err
+	}
+	h, err := windows.CreateFile(name, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(h)
+	const volumeNameDOS, volumeNameGUID = 0x0, 0x1
+	var last error
+	// A volume mounted in a folder may have no drive letter; then ask for its GUID path.
+	for _, flags := range []uint32{volumeNameDOS, volumeNameGUID} {
+		buf := make([]uint16, 512)
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), flags)
+		if err == nil && n > uint32(len(buf)) {
+			buf = make([]uint16, n)
+			n, err = windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), flags)
+		}
+		if err != nil {
+			last = err
+			continue
+		}
+		s := windows.UTF16ToString(buf[:n])
+		switch {
+		case strings.HasPrefix(s, `\\?\UNC\`):
+			s = `\\` + s[len(`\\?\UNC\`):]
+		case len(s) >= 6 && strings.HasPrefix(s, `\\?\`) && s[5] == ':':
+			s = s[len(`\\?\`):]
+		}
+		return s, nil
+	}
+	return "", last
+}
+
 // IsRoot reports whether dir is the root of a drive or network share.
 func IsRoot(dir string) bool {
 	p := filepath.Clean(dir)

@@ -132,29 +132,58 @@ func hashFile(p string) ([]byte, error) {
 // CleanupOld deletes copies left behind by earlier upgrades. Copies still in
 // use by an open Claude window are skipped and retried next time.
 func CleanupOld(dir string) {
-	matches, _ := filepath.Glob(filepath.Join(dir, ExeName+".old*"))
-	for _, m := range matches {
-		_ = os.Remove(m)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Type().IsRegular() && strings.HasPrefix(strings.ToLower(e.Name()), strings.ToLower(ExeName)+".old") {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
 	}
 }
 
 const trashPrefix = "claude-here-removed-"
 
-// Remove deletes the install folder right away. Windows won't delete a
-// running program (this uninstaller, or the launcher behind an open Claude
-// window) but does allow moving it within the same drive, so such files are
-// moved into a trash folder in %TEMP%, or next to the install folder if %TEMP%
-// is on another drive; CleanupTrash deletes them on a later run. No helper
-// process or delayed deletion is involved, so a quick reinstall is never
-// affected. It returns the trash folder used, if any.
+// isOwnFile reports whether name is a file claude-here itself creates:
+// claude-here.exe and its .new / .old* upgrade copies. Removal never touches
+// anything else.
+func isOwnFile(name string) bool {
+	n, exe := strings.ToLower(name), strings.ToLower(ExeName)
+	return n == exe || strings.HasPrefix(n, exe+".")
+}
+
+// isPlainDir reports whether path is a real folder, not a junction, symbolic
+// link or other reparse point that could redirect deletion elsewhere.
+func isPlainDir(path string) (bool, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	return fi.IsDir() && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0, nil
+}
+
+// Remove deletes claude-here's files and then its install folder, right away.
+// Only files claude-here created are deleted; anything else is left, along
+// with the folder. Windows won't delete a running program (this uninstaller,
+// or the launcher behind an open Claude window) but does allow moving it
+// within the same drive, so such files are moved into a trash folder in
+// %TEMP%, or next to the install folder if %TEMP% is on another drive;
+// CleanupTrash deletes them on a later run. No helper process or delayed
+// deletion is involved, so a quick reinstall is never affected. It returns
+// the trash folder used, if any.
 func Remove(dir string) (moved string, err error) {
 	if !filepath.IsAbs(dir) || !strings.EqualFold(filepath.Base(dir), dirName) {
 		return "", fmt.Errorf("refusing to remove unexpected folder %q", dir)
 	}
-	entries, err := os.ReadDir(dir)
+	plain, err := isPlainDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
+	if err != nil {
+		return "", err
+	}
+	if !plain {
+		return "", fmt.Errorf("refusing to remove %s: it is a link or not a normal folder", dir)
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
@@ -182,20 +211,27 @@ func Remove(dir string) (moved string, err error) {
 		return last
 	}
 	var errs []error
+	var others []string
 	for _, e := range entries {
+		if !isOwnFile(e.Name()) {
+			others = append(others, e.Name())
+			continue
+		}
 		p := filepath.Join(dir, e.Name())
-		if os.RemoveAll(p) == nil {
+		if os.Remove(p) == nil { // os.Remove never recurses; on a link it removes only the link
 			continue
 		}
 		if err := moveAside(p, e.Name()); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if err := os.Remove(dir); err != nil {
-		errs = append(errs, err)
-	}
 	for _, t := range trash {
 		_ = os.Remove(t) // only succeeds if nothing was moved into it
+	}
+	if len(others) > 0 {
+		errs = append(errs, fmt.Errorf("left the folder because it contains files claude-here did not create: %s", strings.Join(others, ", ")))
+	} else if err := os.Remove(dir); err != nil {
+		errs = append(errs, err)
 	}
 	return moved, errors.Join(errs...)
 }
@@ -204,13 +240,28 @@ func trashBases(installDir string) []string {
 	return []string{os.TempDir(), filepath.Dir(installDir)}
 }
 
-// CleanupTrash deletes trash folders left by earlier uninstalls. Files still
+// CleanupTrash empties trash folders left by earlier uninstalls. Folder names
+// are matched literally (no wildcards), only claude-here's own files are
+// deleted, and a trash folder is removed only once it is empty. Files still
 // in use are skipped and retried next time.
 func CleanupTrash(installDir string) {
 	for _, base := range trashBases(installDir) {
-		matches, _ := filepath.Glob(filepath.Join(base, trashPrefix+"*"))
-		for _, m := range matches {
-			_ = os.RemoveAll(m)
+		entries, _ := os.ReadDir(base)
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name(), trashPrefix) {
+				continue
+			}
+			t := filepath.Join(base, e.Name())
+			if plain, err := isPlainDir(t); err != nil || !plain {
+				continue
+			}
+			files, _ := os.ReadDir(t)
+			for _, f := range files {
+				if isOwnFile(f.Name()) {
+					_ = os.Remove(filepath.Join(t, f.Name()))
+				}
+			}
+			_ = os.Remove(t)
 		}
 	}
 }

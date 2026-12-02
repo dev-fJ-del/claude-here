@@ -116,7 +116,7 @@ func TestRemoveWhileRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(dir, "extra.txt"), "x")
+	write(t, filepath.Join(dir, ExeName+".old-123"), "x") // an upgrade leftover is ours too
 
 	running := exec.Command(dst, "-test.run=^$")
 	running.Env = append(os.Environ(), "CLAUDE_HERE_SLEEP=1")
@@ -160,5 +160,88 @@ func TestRemoveWhileRunning(t *testing.T) {
 		if _, err := Remove(bad); err == nil {
 			t.Errorf("Remove accepted %q", bad)
 		}
+	}
+}
+
+func TestRemoveDeletesOnlyOwnFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), dirName)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, ExeName), "exe")
+	write(t, filepath.Join(dir, "notes.txt"), "keep me")
+	if _, err := Remove(dir); err == nil {
+		t.Error("Remove reported success while leaving another file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ExeName)); !os.IsNotExist(err) {
+		t.Error("own exe not deleted")
+	}
+	if read(t, filepath.Join(dir, "notes.txt")) != "keep me" {
+		t.Error("deleted a file claude-here did not create")
+	}
+}
+
+// junction creates a directory junction (no admin rights needed).
+func junction(t *testing.T, link, target string) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "mklink", "/J", link, target)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot create junction: %v %s", err, out)
+	}
+}
+
+func TestRemoveRefusesJunction(t *testing.T) {
+	// If the install folder is a link to someone's data, nothing there may be deleted.
+	data := filepath.Join(t.TempDir(), "Work")
+	if err := os.Mkdir(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(data, ExeName), "looks like ours but lives in Work")
+	link := filepath.Join(t.TempDir(), dirName)
+	junction(t, link, data)
+	if _, err := Remove(link); err == nil {
+		t.Fatal("Remove followed a junction")
+	}
+	if read(t, filepath.Join(data, ExeName)) == "" {
+		t.Fatal("file behind the junction was touched")
+	}
+}
+
+func TestCleanupTrashLiteralAndOwnFilesOnly(t *testing.T) {
+	// A '[' in the temp path must not be treated as a wildcard.
+	tmp := filepath.Join(t.TempDir(), "Temp[1]")
+	decoy := filepath.Join(filepath.Dir(tmp), "Temp1")
+	for _, d := range []string{tmp, decoy} {
+		if err := os.MkdirAll(filepath.Join(d, trashPrefix+"a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
+	installDir := filepath.Join(t.TempDir(), dirName)
+
+	ours := filepath.Join(tmp, trashPrefix+"a")
+	write(t, filepath.Join(ours, ExeName), "x")
+	mixed := filepath.Join(tmp, trashPrefix+"b")
+	if err := os.Mkdir(mixed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(mixed, ExeName), "x")
+	write(t, filepath.Join(mixed, "someone-elses.txt"), "keep")
+	write(t, filepath.Join(decoy, trashPrefix+"a", ExeName), "decoy")
+
+	CleanupTrash(installDir)
+
+	if _, err := os.Stat(ours); !os.IsNotExist(err) {
+		t.Error("trash folder with only our files not removed")
+	}
+	if read(t, filepath.Join(mixed, "someone-elses.txt")) != "keep" {
+		t.Error("deleted a file claude-here did not create")
+	}
+	if _, err := os.Stat(filepath.Join(mixed, ExeName)); !os.IsNotExist(err) {
+		t.Error("our file in a mixed trash folder not removed")
+	}
+	if read(t, filepath.Join(decoy, trashPrefix+"a", ExeName)) != "decoy" {
+		t.Error("glob-like path matched a different folder")
 	}
 }

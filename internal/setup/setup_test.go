@@ -135,7 +135,7 @@ func TestEOFAborts(t *testing.T) {
 }
 
 func TestBadFlags(t *testing.T) {
-	for _, args := range [][]string{{"-open=maybe"}, {"-icon=red"}, {"extra"}, {"-nope"}} {
+	for _, args := range [][]string{{"-open=maybe"}, {"-icon=red"}, {"extra"}, {"-nope"}, {"-claude-path="}, {"-icon="}, {"-open="}} {
 		if _, err := ParseFlags(args, io.Discard); err == nil {
 			t.Errorf("accepted %v", args)
 		}

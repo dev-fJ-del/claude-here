@@ -2,6 +2,7 @@ package launch
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -228,6 +229,38 @@ func TestIsRoot(t *testing.T) {
 		if IsRoot(p) != want {
 			t.Errorf("IsRoot(%q) = %v, want %v", p, !want, want)
 		}
+	}
+}
+
+// junction creates a directory junction (no admin rights needed).
+func junction(t *testing.T, link, target string) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "mklink", "/J", link, target)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot create junction: %v %s", err, out)
+	}
+}
+
+func TestResolvesToRootFollowsJunctions(t *testing.T) {
+	base := t.TempDir()
+	vol := filepath.VolumeName(base) + `\`
+	toRoot := filepath.Join(base, "drive-link")
+	junction(t, toRoot, vol)
+	if !ResolvesToRoot(toRoot) {
+		t.Errorf("junction to %s not treated as a drive root", vol)
+	}
+	if got, err := FinalPath(toRoot); err != nil || !strings.EqualFold(got, vol) {
+		t.Errorf("FinalPath(%s) = %q, %v; want %q", toRoot, got, err, vol)
+	}
+
+	project := filepath.Join(base, "project")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toProject := filepath.Join(base, "project-link")
+	junction(t, toProject, project)
+	if ResolvesToRoot(toProject) || ResolvesToRoot(project) {
+		t.Error("ordinary folder (or a junction to one) treated as a drive root")
 	}
 }
 

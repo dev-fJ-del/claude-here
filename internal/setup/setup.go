@@ -63,6 +63,17 @@ func ParseFlags(args []string, errOut io.Writer) (Options, error) {
 	if fs.NArg() > 0 {
 		return Options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
+	// An empty value (e.g. from an unset variable in a script) is an error,
+	// not "ask me": scripted setup must never fall back to prompting.
+	var emptyErr error
+	fs.Visit(func(f *flag.Flag) {
+		if (f.Name == "icon" || f.Name == "claude-path") && f.Value.String() == "" && emptyErr == nil {
+			emptyErr = fmt.Errorf("-%s needs a value", f.Name)
+		}
+	})
+	if emptyErr != nil {
+		return Options{}, emptyErr
+	}
 	if opts.Icon != "" && opts.Icon != IconClaude && opts.Icon != IconNeutral {
 		return Options{}, fmt.Errorf("-icon: want claude or neutral, got %q", opts.Icon)
 	}

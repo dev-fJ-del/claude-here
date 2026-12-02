@@ -228,7 +228,7 @@ func cmdLaunch(args []string) int {
 	if err != nil {
 		return launchFail(err.Error())
 	}
-	if !it.OnDrive && launch.IsRoot(dir) {
+	if !it.OnDrive && launch.ResolvesToRoot(dir) {
 		return launchFail(fmt.Sprintf("%q is not run on a whole drive (%s). Open a project folder instead.", it.Label, dir))
 	}
 	cfg, _, _ := menu.Default().LoadConfig()
